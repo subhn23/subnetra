@@ -12,7 +12,6 @@ security** (Android 14, and the refusal message on Android 10).
 - [ ] Gateway or DNS change warning
 
 ## Next features (no root)
-- [ ] Wazuh export (JSON), with sample detection rules
 - [ ] Router port-forward audit through UPnP
 - [ ] Scheduled background scans
 - [ ] Evil twin warning: known Wi-Fi name with new hardware or weaker security
