@@ -1,15 +1,15 @@
 # TODO
 
 ## Verify on a phone
-- [ ] New-device alert and notification
-- [ ] New-port alert (open a temporary port on a test machine, then rescan)
-- [ ] Naming a network, switching names, and recognising a known Wi-Fi
-- [ ] Device label dialog
-- [ ] **Check Wi-Fi security** and the location permission prompt
-- [ ] **Find subnets**
-- [ ] **Ask NVD** CVE lookup
+Done: new-device alert and notification, new-port alert, **Mark ports
+reviewed**, device label dialog, **Find subnets** (own subnet only), **Ask NVD**,
+naming a network, Android 14 scan and notification prompt, **Check Wi-Fi
+security** (Android 14, and the refusal message on Android 10).
+
+- [ ] Name an existing unnamed list and check that trust settings move with it
+- [ ] Switch between two named networks, and recognise a known Wi-Fi
 - [ ] Scan a different subnet
-- [ ] Android 14 device, including the notification permission prompt
+- [ ] Gateway or DNS change warning
 
 ## Next features (no root)
 - [ ] Wazuh export (JSON), with sample detection rules

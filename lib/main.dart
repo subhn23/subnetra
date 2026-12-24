@@ -633,11 +633,23 @@ class _LabelDialog extends StatefulWidget {
 class _LabelDialogState extends State<_LabelDialog> {
   late final _text = TextEditingController(text: widget.initial);
 
+  final _focus = FocusNode();
+
   void _done() => Navigator.of(context).pop(_text.text);
+
+  // The field's own autofocus does not take inside a dialog.
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
+    });
+  }
 
   @override
   void dispose() {
     _text.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -656,7 +668,7 @@ class _LabelDialogState extends State<_LabelDialog> {
       controller: _text,
       hint: 'Hall camera',
       helper: 'Leave empty to remove the label.',
-      autofocus: true,
+      focusNode: _focus,
       onSubmitted: (_) => _done(),
     ),
   );
