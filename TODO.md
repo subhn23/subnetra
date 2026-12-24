@@ -10,9 +10,9 @@ security** (Android 14, and the refusal message on Android 10).
 - [ ] Switch between two named networks, and recognise a known Wi-Fi
 - [ ] Scan a different subnet
 - [ ] Gateway or DNS change warning
+- [ ] Port-forward audit against a router with UPnP on
 
 ## Next features (no root)
-- [ ] Router port-forward audit through UPnP
 - [ ] Scheduled background scans
 - [ ] Evil twin warning: known Wi-Fi name with new hardware or weaker security
 - [ ] DNS tampering check against a trusted resolver

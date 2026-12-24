@@ -21,6 +21,7 @@ Flutter and [Sutra UI](https://github.com/subhn23/sutra_ui).
 - Reads service banners, and checks certificates and outdated TLS versions
 - Finds announced services with mDNS and UPnP
 - Warns when the gateway or DNS servers change
+- Lists the router's port forwards through UPnP, without changing anything
 - Checks the connected Wi-Fi for open, WEP, WPA, TKIP and WPS
 - Optional CVE lookup for a detected product version
 

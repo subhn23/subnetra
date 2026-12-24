@@ -11,6 +11,7 @@ import 'discovery.dart';
 import 'inventory.dart';
 import 'mark.dart';
 import 'netinfo.dart';
+import 'port_audit_page.dart';
 import 'probes.dart';
 import 'scanner.dart';
 
@@ -536,6 +537,16 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                   kind: SuButtonKind.ghost,
                   icon: LucideIcons.wifi,
                   onPressed: _checkWifi,
+                ),
+                SuButton(
+                  label: 'Audit router ports',
+                  kind: SuButtonKind.ghost,
+                  icon: LucideIcons.router,
+                  onPressed: () => Navigator.of(context).push<void>(
+                    PageRouteBuilder(
+                      pageBuilder: (_, _, _) => const PortAuditPage(),
+                    ),
+                  ),
                 ),
                 if (_wifi.isNotEmpty)
                   Text(_wifi.join('\n'), style: SuType.body(c)),
