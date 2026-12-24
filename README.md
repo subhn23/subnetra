@@ -20,6 +20,9 @@ Flutter and [Sutra UI](https://github.com/subhn23/sutra_ui).
 
 - Reads service banners, and checks certificates and outdated TLS versions
 - Finds announced services with mDNS and UPnP
+- Warns when a Wi-Fi name you have scanned shows new hardware or weaker
+  security, a possible evil twin (needs location permission)
+- Rename or delete saved networks
 - Warns when the gateway or DNS servers change
 - Optional hourly scan of networks you choose, with a notification only when
   something changes
@@ -41,6 +44,8 @@ The Wi-Fi check needs location permission, because Android requires it.
 - Android hides MAC addresses, so devices are remembered by subnet and IP.
   A changed DHCP lease can look like a new device, and a device that takes a
   trusted address goes unnoticed unless its reverse DNS name differs.
+- The evil twin check runs while the app is open. A copy that also fakes the
+  hardware address and security would not be noticed.
 - Unnamed scans of the same subnet share one list, so name networks you visit.
 - Devices that ignore ping and every checked port are not found.
 - Versions come from banners, which can be hidden or wrong. A CVE match is a

@@ -8,6 +8,7 @@ import 'package:sutra_ui/sutra_ui.dart';
 import 'alerts.dart';
 import 'auto_scan.dart';
 import 'device_page.dart';
+import 'evil_twin.dart';
 import 'discovery.dart';
 import 'inventory.dart';
 import 'mark.dart';
@@ -38,12 +39,12 @@ class SubnetraApp extends StatelessWidget {
     super.key,
     required this.load,
     this.findIp = localIp,
-    this.findWifi = wifiId,
+    this.findWifi = currentWifi,
   });
 
   final Future<Inventory> Function() load;
   final Future<String?> Function() findIp;
-  final Future<String?> Function() findWifi;
+  final Future<Wifi?> Function() findWifi;
 
   @override
   Widget build(BuildContext context) => SuApp(
@@ -63,7 +64,7 @@ class ScanPage extends StatefulWidget {
 
   final Future<Inventory> Function() load;
   final Future<String?> Function() findIp;
-  final Future<String?> Function() findWifi;
+  final Future<Wifi?> Function() findWifi;
 
   @override
   State<ScanPage> createState() => _ScanPageState();
@@ -90,6 +91,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   final _opened = <String, List<int>>{};
   var _routeChanges = <String>[];
   var _wifi = <String>[];
+  Wifi? _connected;
+  TwinWarning? _twin;
   Map<String, Set<String>> _announced = {};
 
   @override
@@ -128,10 +131,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       setState(() => _inventory = fresh);
     }
     final ip = await widget.findIp();
-    final bssid = ip == null ? null : await widget.findWifi();
+    final wifi = ip == null ? null : await widget.findWifi();
     if (!mounted) return;
+    _checkTwin(wifi);
     final moved = ip != _ip;
-    final known = bssid == null ? null : _inventory!.keyForBssid(bssid);
+    final known = wifi == null ? null : _inventory!.keyForBssid(wifi.bssid);
     setState(() {
       _ip = ip;
       if (ip == null) return;
@@ -153,6 +157,48 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _subnetField.text = '$subnet.0/24';
       _select(subnet);
     });
+  }
+
+  void _checkTwin(Wifi? wifi) => setState(() {
+    _connected = wifi;
+    _twin = wifi == null ? null : checkTwin(_inventory!, wifi);
+  });
+
+  void _trustWifi() {
+    final wifi = _connected!;
+    final capabilities = wifi.capabilities;
+    _inventory!.trustWifi(
+      wifi.ssid,
+      wifi.bssid,
+      capabilities == null ? null : securityLevel(capabilities),
+    );
+    _checkTwin(wifi);
+    _save();
+  }
+
+  Future<void> _manage() async {
+    final subnet = _subnet!;
+    // The list on screen: a typed but unscanned name still shows the unnamed one.
+    final name = splitKey(_viewKey).$1;
+    final choice = await showSuDialog<_NetworkChoice>(
+      context,
+      builder: (_) => _NetworkDialog(name, _inventory!.countOf(name, subnet)),
+    );
+    if (choice == null || !mounted) return;
+    final to = choice.rename;
+    if (to == null) {
+      _inventory!.delete(name, subnet);
+    } else if (!_inventory!.rename(name, to, subnet)) {
+      showSuToast(
+        context,
+        'Use a new, non-empty name.',
+        status: SuStatus.error,
+      );
+      return;
+    }
+    _useName(to == null ? '' : splitKey(networkKey(to, subnet)).$1);
+    await _save();
+    await schedule(_inventory!.autoKeys.isNotEmpty);
   }
 
   /// Where this scan is saved.
@@ -274,7 +320,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final local = subnet == prefixOf(ip);
     final route = local ? await currentRoute() : null;
     final announced = local ? await discover() : <String, Set<String>>{};
-    final bssid = local ? await widget.findWifi() : null;
+    final wifi = local ? await widget.findWifi() : null;
     if (!mounted) return;
     final started = DateTime.now();
     var done = 0;
@@ -283,7 +329,20 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _announced = announced;
       _status = 'Scanning...';
       inventory.network(key).lastScan = started;
-      if (bssid != null) inventory.remember(key, bssid);
+      // A suspicious access point is not learnt until the user accepts it.
+      if (wifi != null) {
+        _connected = wifi;
+        _twin = checkTwin(inventory, wifi);
+        if (_twin == null) {
+          inventory.remember(key, wifi.bssid);
+          final capabilities = wifi.capabilities;
+          inventory.network(key)
+            ..ssid = wifi.ssid
+            ..security = capabilities == null
+                ? inventory.network(key).security
+                : securityLevel(capabilities);
+        }
+      }
       if (route != null) {
         _routeChanges = inventory.watch(key, route.gateway, route.dns);
       }
@@ -312,7 +371,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   Future<void> _checkWifi() async {
     setState(() => _wifi = []);
     final capabilities = await wifiCapabilities();
+    // Location may only just have been allowed.
+    final wifi = await widget.findWifi();
     if (!mounted) return;
+    _checkTwin(wifi);
     setState(
       () => _wifi = capabilities == null
           ? ['Could not read it. Allow location and turn Location on.']
@@ -510,6 +572,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                     ],
                   ),
                 ],
+                if (net != null && net.isSaved && !_busy && !_finding)
+                  SuButton(
+                    label: 'Rename or delete',
+                    kind: SuButtonKind.ghost,
+                    icon: LucideIcons.settings2,
+                    onPressed: _manage,
+                  ),
                 const SizedBox(height: SuSpace.s3),
                 SuTextField(
                   controller: _subnetField,
@@ -616,6 +685,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                     title: '${_alerts.length} new device(s)',
                     message: _alerts.join(', '),
                   ),
+                if (_twin case final twin?)
+                  SuNotification(
+                    status: twin.weaker ? SuStatus.error : SuStatus.warning,
+                    title: twin.title,
+                    message: twin.message,
+                    actionLabel: 'It is genuine',
+                    onAction: _trustWifi,
+                  ),
                 if (_routeChanges.isNotEmpty)
                   SuNotification(
                     status: SuStatus.warning,
@@ -661,6 +738,64 @@ class _MarkPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_MarkPainter old) => old.color != color;
+}
+
+/// Null [rename] means delete.
+typedef _NetworkChoice = ({String? rename});
+
+class _NetworkDialog extends StatefulWidget {
+  const _NetworkDialog(this.name, this.devices);
+  final String name;
+  final int devices;
+
+  @override
+  State<_NetworkDialog> createState() => _NetworkDialogState();
+}
+
+class _NetworkDialogState extends State<_NetworkDialog> {
+  late final _text = TextEditingController(text: widget.name);
+  bool _confirming = false;
+
+  void _close(String? rename) =>
+      Navigator.of(context).pop<_NetworkChoice>((rename: rename));
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SuDialog(
+    title: widget.name.isEmpty ? 'Unnamed network' : widget.name,
+    actions: [
+      SuButton(
+        label: 'Cancel',
+        kind: SuButtonKind.secondary,
+        onPressed: () => Navigator.of(context).pop(),
+      ),
+      SuButton(label: 'Rename', onPressed: () => _close(_text.text)),
+    ],
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SuTextField(controller: _text, hint: 'Home'),
+        const SizedBox(height: SuSpace.s4),
+        // Two taps, as there is no undo.
+        SuButton(
+          label: _confirming
+              ? 'Delete ${widget.devices} devices for good'
+              : 'Delete network',
+          kind: SuButtonKind.ghost,
+          icon: LucideIcons.trash2,
+          onPressed: _confirming
+              ? () => _close(null)
+              : () => setState(() => _confirming = true),
+        ),
+      ],
+    ),
+  );
 }
 
 class _LabelDialog extends StatefulWidget {

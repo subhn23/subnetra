@@ -36,7 +36,7 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "route" -> result.success(Native.route(this))
                     "wifi" -> wifi(result)
-                    "bssid" -> result.success(bssid())
+                    "current" -> result.success(current())
                     else -> result.notImplemented()
                 }
             }
@@ -44,13 +44,17 @@ class MainActivity : FlutterActivity() {
 
     private var wifiResult: MethodChannel.Result? = null
 
-    // Android hides the real value without location permission.
+    // Android hides these without location permission.
     @Suppress("DEPRECATION")
-    private fun bssid(): String? {
+    private fun current(): Map<String, String?>? {
         val permission = Manifest.permission.ACCESS_FINE_LOCATION
         if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) return null
         val manager = applicationContext.getSystemService(WifiManager::class.java)
-        return manager.connectionInfo?.bssid?.takeIf { it != "02:00:00:00:00:00" }
+        val info = manager.connectionInfo ?: return null
+        val bssid = info.bssid?.takeIf { it != "02:00:00:00:00:00" } ?: return null
+        val ssid = info.ssid?.removeSurrounding("\"")
+            ?.takeIf { it.isNotEmpty() && it != "<unknown ssid>" } ?: return null
+        return mapOf("ssid" to ssid, "bssid" to bssid, "capabilities" to capabilities())
     }
 
     private fun wifi(result: MethodChannel.Result) {

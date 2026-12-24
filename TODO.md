@@ -3,25 +3,24 @@
 ## Verify on a phone
 Done: new-device alert and notification, new-port alert, **Mark ports
 reviewed**, device label dialog, **Find subnets** (own subnet only), **Ask NVD**,
-naming a network, Android 14 scan and notification prompt, **Check Wi-Fi
+naming, renaming and deleting a network, Android 14 scan and notification prompt, **Check Wi-Fi
 security** (Android 14, and the refusal message on Android 10).
 
 - [ ] Name an existing unnamed list and check that trust settings move with it
 - [ ] Switch between two named networks, and recognise a known Wi-Fi
 - [ ] Scan a different subnet
+- [ ] Evil twin warning with a second access point
 - [ ] Gateway or DNS change warning
 - [ ] A scheduled scan over several hours, and after a restart
 - [ ] Port-forward audit against a router with UPnP on
 
 ## Next features (no root)
-- [ ] Evil twin warning: known Wi-Fi name with new hardware or weaker security
 - [ ] DNS tampering check against a trusted resolver
 - [ ] MITRE ATT&CK tags on findings
 - [ ] Scan history and timeline
 - [ ] Report export (PDF or CSV)
 - [ ] Security score and trend
 - [ ] This phone's traffic monitor (VPN service)
-- [ ] Rename or delete a saved network
 
 ## Root-only ideas
 - [ ] ARP scan with MAC address and vendor, and track devices by MAC

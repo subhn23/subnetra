@@ -288,6 +288,8 @@ void main() {
       200,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.ensureVisible(find.text('192.168.7.9'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('192.168.7.9'));
     await tester.pumpAndSettle();
     expect(find.text('23 Telnet'), findsOneWidget);
@@ -312,7 +314,7 @@ void main() {
       SubnetraApp(
         load: () async => inventory,
         findIp: () async => '192.168.7.4',
-        findWifi: () async => 'Cafe',
+        findWifi: () async => (ssid: 'x', bssid: 'Cafe', capabilities: null),
       ),
     );
     await tester.pumpAndSettle();

@@ -88,6 +88,8 @@ class Network {
     this.bssids = const [],
     this.auto = false,
     this.router,
+    this.ssid,
+    this.security,
     Map<String, Device>? devices,
   }) : devices = devices ?? {};
 
@@ -103,6 +105,10 @@ class Network {
 
   /// What the router looked like at the last scan, to tell networks apart.
   String? router;
+
+  /// The Wi-Fi name and security level last scanned, to spot impostors.
+  String? ssid;
+  int? security;
 
   /// False for a network that was only looked at.
   bool get isSaved => lastScan != null || gateway != null || devices.isNotEmpty;
@@ -169,6 +175,8 @@ class Inventory {
             bssids: (value['bssids'] as List? ?? []).cast<String>(),
             auto: value['auto'] as bool? ?? false,
             router: value['router'] as String?,
+            ssid: value['ssid'] as String?,
+            security: value['security'] as int?,
             devices: {
               for (final d in value['devices'] as List)
                 d['ip'] as String: Device.fromJson(d as Map<String, dynamic>),
@@ -200,6 +208,58 @@ class Inventory {
     if (key == subnet || isSaved(key) || !isSaved(subnet)) return;
     _networks[key] = _networks.remove(subnet)!;
   }
+
+  List<Network> withSsid(String ssid) => [
+    for (final net in _networks.values)
+      if (net.ssid == ssid) net,
+  ];
+
+  /// Accepts an access point the user says is genuine.
+  void trustWifi(String ssid, String bssid, int? security) {
+    final known = withSsid(ssid);
+    if (known.isEmpty) return;
+    for (final net in known) {
+      net.security = security ?? net.security;
+    }
+    known.first.bssids = [...known.first.bssids, bssid];
+  }
+
+  /// The lists a name stands for: every subnet scanned under it, or just the
+  /// one unnamed list.
+  List<String> _keysOf(String name, String subnet) => name.isEmpty
+      ? [if (_networks.containsKey(subnet)) subnet]
+      : [
+          for (final key in _networks.keys)
+            if (splitKey(key).$1 == name) key,
+        ];
+
+  /// How many devices [delete] would remove.
+  int countOf(String name, String subnet) => _keysOf(
+    name,
+    subnet,
+  ).fold(0, (sum, key) => sum + _networks[key]!.devices.length);
+
+  /// Renames a network. False, changing nothing, if the new name is empty or
+  /// already has a list for one of the same subnets.
+  bool rename(String from, String to, String subnet) {
+    final moves = {
+      for (final key in _keysOf(from, subnet))
+        key: networkKey(to, splitKey(key).$2),
+    };
+    if (moves.isEmpty ||
+        moves.entries.any(
+          (m) => splitKey(m.value).$1.isEmpty || isSaved(m.value),
+        )) {
+      return false;
+    }
+    for (final MapEntry(:key, :value) in moves.entries) {
+      _networks[value] = _networks.remove(key)!;
+    }
+    return true;
+  }
+
+  void delete(String name, String subnet) =>
+      _keysOf(name, subnet).forEach(_networks.remove);
 
   /// The network last scanned from this access point.
   String? keyForBssid(String bssid) {
@@ -308,6 +368,8 @@ class Inventory {
             'bssids': value.bssids,
             'auto': value.auto,
             'router': value.router,
+            'ssid': value.ssid,
+            'security': value.security,
             'devices': [for (final d in value.devices.values) d.toJson()],
           },
     });

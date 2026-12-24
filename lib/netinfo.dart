@@ -18,10 +18,19 @@ Future<Route?> currentRoute() async {
   }
 }
 
-/// The connected access point, if location was already allowed. Never asks.
-Future<String?> wifiId() async {
+/// The connected Wi-Fi.
+typedef Wifi = ({String ssid, String bssid, String? capabilities});
+
+/// Null unless location was already allowed. Never asks.
+Future<Wifi?> currentWifi() async {
   try {
-    return await _channel.invokeMethod<String>('bssid');
+    final map = await _channel.invokeMapMethod<String, String?>('current');
+    if (map == null) return null;
+    return (
+      ssid: map['ssid']!,
+      bssid: map['bssid']!,
+      capabilities: map['capabilities'],
+    );
   } on MissingPluginException {
     return null;
   }
