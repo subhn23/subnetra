@@ -2,6 +2,7 @@ import 'discovery.dart';
 import 'inventory.dart';
 import 'netinfo.dart';
 import 'probes.dart';
+import 'report.dart';
 import 'scanner.dart';
 
 /// Port scan, then a closer look at whatever answered.
@@ -96,6 +97,7 @@ Future<({String title, String text})?> autoScan(
       found.add('$name opened ${change.opened.join(', ')}');
     }
   }
+  net.addScore(started, securityScore(net));
   await inventory.save();
   if (found.isEmpty) return null;
   return (

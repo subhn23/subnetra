@@ -1,7 +1,9 @@
 package dev.subnetra.subnetra
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.VpnService
 import android.net.wifi.WifiManager
 import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
@@ -31,6 +33,22 @@ class MainActivity : FlutterActivity() {
                 }
                 result.success(null)
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "subnetra/tools")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "share" -> {
+                        share(call.argument("subject")!!, call.argument("text")!!)
+                        result.success(null)
+                    }
+                    "start" -> startMonitor(result)
+                    "stop" -> {
+                        DnsMonitorService.current?.shutdown()
+                        result.success(null)
+                    }
+                    "status" -> result.success(DnsMonitorService.status())
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "subnetra/network")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -43,6 +61,49 @@ class MainActivity : FlutterActivity() {
     }
 
     private var wifiResult: MethodChannel.Result? = null
+    private var vpnResult: MethodChannel.Result? = null
+
+    private fun share(subject: String, text: String) {
+        val send = Intent(Intent.ACTION_SEND)
+            .setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT, subject)
+            .putExtra(Intent.EXTRA_TEXT, text)
+        startActivity(Intent.createChooser(send, subject))
+    }
+
+    /** Android asks the user before any app may set up a VPN. */
+    private fun startMonitor(result: MethodChannel.Result) {
+        val consent = VpnService.prepare(this)
+        if (consent == null) {
+            result.success(launchMonitor())
+        } else if (vpnResult == null) {
+            vpnResult = result
+            startActivityForResult(consent, 3)
+        } else {
+            result.success("Already asking.")
+        }
+    }
+
+    // Null when started, otherwise why not.
+    private fun launchMonitor(): String? {
+        val dns = (Native.route(this)?.get("dns") as? List<*>)
+            ?.filterIsInstance<String>()
+            ?.firstOrNull { !it.contains(':') }
+            ?: return "No IPv4 DNS server found. Connect to Wi-Fi first."
+        startService(
+            Intent(this, DnsMonitorService::class.java).putExtra("dns", dns)
+        )
+        return null
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 3) return
+        vpnResult?.success(
+            if (resultCode == RESULT_OK) launchMonitor() else "Permission refused."
+        )
+        vpnResult = null
+    }
 
     // Android hides these without location permission.
     @Suppress("DEPRECATION")

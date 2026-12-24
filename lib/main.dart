@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sutra_ui/sutra_ui.dart';
 
 import 'alerts.dart';
+import 'attack.dart';
 import 'auto_scan.dart';
 import 'device_page.dart';
 import 'evil_twin.dart';
@@ -13,7 +14,8 @@ import 'discovery.dart';
 import 'inventory.dart';
 import 'mark.dart';
 import 'netinfo.dart';
-import 'port_audit_page.dart';
+import 'report.dart';
+import 'tools_page.dart';
 import 'scanner.dart';
 
 Future<Inventory> _loadSaved() async => Inventory.load(
@@ -394,7 +396,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() {
       _busy = false;
-      if (complete) net.baselined = true;
+      if (complete) {
+        net.baselined = true;
+        net.addScore(DateTime.now(), securityScore(net));
+      }
       _status = first
           ? 'First scan saved. Mark the devices you know as trusted.'
           : status;
@@ -626,14 +631,24 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                   onPressed: _checkWifi,
                 ),
                 SuButton(
-                  label: 'Audit router ports',
+                  label: 'More tools',
                   kind: SuButtonKind.ghost,
-                  icon: LucideIcons.router,
-                  onPressed: () => Navigator.of(context).push<void>(
-                    PageRouteBuilder(
-                      pageBuilder: (_, _, _) => const PortAuditPage(),
-                    ),
-                  ),
+                  icon: LucideIcons.wrench,
+                  onPressed: () {
+                    final shown = _subnet == null ? null : _viewKey;
+                    Navigator.of(context).push<void>(
+                      PageRouteBuilder(
+                        pageBuilder: (_, _, _) => ToolsPage(
+                          network: shown == null
+                              ? null
+                              : _inventory?.network(shown),
+                          title: shown == null
+                              ? ''
+                              : '${splitKey(shown).$1} $_subnet.0/24'.trim(),
+                        ),
+                      ),
+                    );
+                  },
                 ),
                 if (_wifi.isNotEmpty)
                   Text(_wifi.join('\n'), style: SuType.body(c)),
@@ -657,6 +672,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                 const SizedBox(height: SuSpace.s2),
                 Text(
                   [
+                    if (net != null && net.baselined)
+                      'Security score ${securityScore(net)}/100',
                     if (_status.isNotEmpty) _status,
                     '${devices.length} saved · $untrusted not trusted',
                   ].join('\n'),
@@ -689,7 +706,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                   SuNotification(
                     status: twin.weaker ? SuStatus.error : SuStatus.warning,
                     title: twin.title,
-                    message: twin.message,
+                    message: twin.weaker
+                        ? '${twin.message} (${evilTwinTechnique.id})'
+                        : twin.message,
                     actionLabel: 'It is genuine',
                     onAction: _trustWifi,
                   ),

@@ -91,7 +91,27 @@ class Network {
     this.ssid,
     this.security,
     Map<String, Device>? devices,
-  }) : devices = devices ?? {};
+    List<Event>? events,
+    List<Score>? scores,
+  }) : devices = devices ?? {},
+       events = events ?? [],
+       scores = scores ?? [];
+
+  /// What changed, oldest first.
+  final List<Event> events;
+
+  /// The security score after each full scan.
+  final List<Score> scores;
+
+  void log(DateTime at, String text) {
+    events.add((at: at, text: text));
+    if (events.length > 200) events.removeAt(0);
+  }
+
+  void addScore(DateTime at, int score) {
+    scores.add((at: at, score: score));
+    if (scores.length > 30) scores.removeAt(0);
+  }
 
   /// Gateway and DNS servers last seen while on this subnet.
   String? gateway;
@@ -124,6 +144,9 @@ class Network {
 
   static int _last(Device d) => int.parse(d.ip.split('.').last);
 }
+
+typedef Event = ({DateTime at, String text});
+typedef Score = ({DateTime at, int score});
 
 /// A named network keeps its own list, so two places that use the same subnet
 /// stay apart. Unnamed scans are kept under the subnet alone.
@@ -177,6 +200,20 @@ class Inventory {
             router: value['router'] as String?,
             ssid: value['ssid'] as String?,
             security: value['security'] as int?,
+            events: [
+              for (final e in value['events'] as List? ?? [])
+                (
+                  at: DateTime.parse(e['at'] as String),
+                  text: e['text'] as String,
+                ),
+            ],
+            scores: [
+              for (final e in value['scores'] as List? ?? [])
+                (
+                  at: DateTime.parse(e['at'] as String),
+                  score: e['score'] as int,
+                ),
+            ],
             devices: {
               for (final d in value['devices'] as List)
                 d['ip'] as String: Device.fromJson(d as Map<String, dynamic>),
@@ -307,6 +344,7 @@ class Inventory {
         findings: host.findings,
         services: host.services,
       );
+      if (alert) net.log(at, 'New device ${host.ip}');
       return (device: alert, opened: const <int>[]);
     }
     final opened = net.baselined
@@ -320,6 +358,13 @@ class Inventory {
         ..trusted = false
         ..flagged = true;
     }
+    final who = known.label ?? host.ip;
+    if (alert) net.log(at, '$who answers with a new name');
+    if (opened.isNotEmpty) net.log(at, '$who opened ${opened.join(', ')}');
+    final closed = net.baselined
+        ? known.openPorts.where((p) => !host.openPorts.contains(p)).toList()
+        : <int>[];
+    if (closed.isNotEmpty) net.log(at, '$who closed ${closed.join(', ')}');
     known
       ..name = host.name ?? known.name
       ..openPorts = host.openPorts
@@ -345,6 +390,9 @@ class Inventory {
       if (before != null && net.dns.join(', ') != dns.join(', '))
         'DNS changed from ${net.dns.join(', ')} to ${dns.join(', ')}.',
     ];
+    for (final change in changes) {
+      net.log(DateTime.now(), change);
+    }
     net
       ..gateway = gateway
       ..dns = dns;
@@ -370,6 +418,14 @@ class Inventory {
             'router': value.router,
             'ssid': value.ssid,
             'security': value.security,
+            'events': [
+              for (final e in value.events)
+                {'at': e.at.toIso8601String(), 'text': e.text},
+            ],
+            'scores': [
+              for (final e in value.scores)
+                {'at': e.at.toIso8601String(), 'score': e.score},
+            ],
             'devices': [for (final d in value.devices.values) d.toJson()],
           },
     });

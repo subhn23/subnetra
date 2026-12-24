@@ -10,17 +10,15 @@ security** (Android 14, and the refusal message on Android 10).
 - [ ] Switch between two named networks, and recognise a known Wi-Fi
 - [ ] Scan a different subnet
 - [ ] Evil twin warning with a second access point
+- [ ] A shared report arriving intact in another app; history after real changes
+- [ ] DNS monitor with Private DNS on
 - [ ] Gateway or DNS change warning
 - [ ] A scheduled scan over several hours, and after a restart
 - [ ] Port-forward audit against a router with UPnP on
 
 ## Next features (no root)
-- [ ] DNS tampering check against a trusted resolver
-- [ ] MITRE ATT&CK tags on findings
-- [ ] Scan history and timeline
-- [ ] Report export (PDF or CSV)
-- [ ] Security score and trend
-- [ ] This phone's traffic monitor (VPN service)
+- [ ] PDF report
+- [ ] Show per-app connections in the monitor (needs a full packet stack)
 
 ## Root-only ideas
 - [ ] ARP scan with MAC address and vendor, and track devices by MAC

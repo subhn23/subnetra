@@ -29,6 +29,11 @@ Flutter and [Sutra UI](https://github.com/subhn23/sutra_ui).
 - Lists the router's port forwards through UPnP, without changing anything
 - Checks the connected Wi-Fi for open, WEP, WPA, TKIP and WPS
 - Optional CVE lookup for a detected product version
+- MITRE ATT&CK technique on each risky port
+- Security score, its trend, and a history of changes per network
+- Shares a text or CSV report
+- DNS tampering check using names with fixed, published addresses
+- DNS monitor: a local VPN that lists the server names this phone looks up
 
 Results stay in the app's private storage. Nothing is uploaded, except that when
 you tap **Ask NVD** the product name and version go to `nvd.nist.gov`. This
@@ -48,6 +53,9 @@ The Wi-Fi check needs location permission, because Android requires it.
   hardware address and security would not be noticed.
 - Unnamed scans of the same subnet share one list, so name networks you visit.
 - Devices that ignore ping and every checked port are not found.
+- The DNS monitor sees names only, not which app asked, and misses apps that
+  use their own encrypted DNS. It replaces any other VPN while on.
+- A passed DNS check does not prove every name is answered honestly.
 - Versions come from banners, which can be hidden or wrong. A CVE match is a
   lead to verify, not proof.
 - mDNS, UPnP, gateway and DNS checks apply only to the phone's own subnet.

@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:sutra_ui/sutra_ui.dart';
 
+import 'attack.dart';
 import 'cve.dart';
 import 'inventory.dart';
 import 'scanner.dart';
@@ -94,6 +95,11 @@ class DevicePage extends StatelessWidget {
                             ports[port]?.advice ?? '',
                             style: SuType.subtle(c),
                           ),
+                          if (portTechniques[port] case final t?)
+                            Text(
+                              'ATT&CK ${t.id} · ${t.name}',
+                              style: SuType.caption(c),
+                            ),
                           if (d.banners[port] case final banner?) ...[
                             Text(banner, style: SuType.code(c)),
                             if (productOf(banner) case final product?)
