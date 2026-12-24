@@ -12,6 +12,8 @@ Flutter and [Sutra UI](https://github.com/subhn23/sutra_ui).
 - Pick another private subnet that your router can reach
 - Find subnets by probing common gateway addresses
 - Results saved on the phone, with a trusted-device list
+- Name each network (Home, Office, Cafe) and keep its devices separate. With
+  location allowed, a Wi-Fi scanned before is recognised
 - Alerts, in the app and as a notification, for devices not seen before and
   for ports newly opened on known ones
 - Your own label for each device
@@ -33,7 +35,7 @@ The Wi-Fi check needs location permission, because Android requires it.
 - Android hides MAC addresses, so devices are remembered by subnet and IP.
   A changed DHCP lease can look like a new device, and a device that takes a
   trusted address goes unnoticed unless its reverse DNS name differs.
-- Two different networks using the same subnet share one saved list.
+- Unnamed scans of the same subnet share one list, so name networks you visit.
 - Devices that ignore ping and every checked port are not found.
 - Versions come from banners, which can be hidden or wrong. A CVE match is a
   lead to verify, not proof.

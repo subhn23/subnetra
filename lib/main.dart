@@ -25,31 +25,44 @@ void main() {
 }
 
 class SubnetraApp extends StatelessWidget {
-  const SubnetraApp({super.key, required this.load, this.findIp = localIp});
+  const SubnetraApp({
+    super.key,
+    required this.load,
+    this.findIp = localIp,
+    this.findWifi = wifiId,
+  });
 
   final Future<Inventory> Function() load;
   final Future<String?> Function() findIp;
+  final Future<String?> Function() findWifi;
 
   @override
   Widget build(BuildContext context) => SuApp(
     title: 'Subnetra',
     accent: SuAccents.teal.seed,
-    home: ScanPage(load: load, findIp: findIp),
+    home: ScanPage(load: load, findIp: findIp, findWifi: findWifi),
   );
 }
 
 class ScanPage extends StatefulWidget {
-  const ScanPage({super.key, required this.load, required this.findIp});
+  const ScanPage({
+    super.key,
+    required this.load,
+    required this.findIp,
+    required this.findWifi,
+  });
 
   final Future<Inventory> Function() load;
   final Future<String?> Function() findIp;
+  final Future<String?> Function() findWifi;
 
   @override
   State<ScanPage> createState() => _ScanPageState();
 }
 
-class _ScanPageState extends State<ScanPage> {
+class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   final _subnetField = TextEditingController();
+  final _nameField = TextEditingController();
 
   /// Ticks on every change here, so an open device page stays current.
   final _changes = ValueNotifier(0);
@@ -79,20 +92,75 @@ class _ScanPageState extends State<ScanPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _open();
+  }
+
+  /// The phone may have moved to another network while the app was away.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !_busy && !_finding) _locate();
   }
 
   Future<void> _open() async {
     final inventory = await widget.load();
-    final ip = await widget.findIp();
     if (!mounted) return;
+    _inventory = inventory;
+    await _locate();
+  }
+
+  /// Fills in the subnet, and the name if this Wi-Fi was scanned before.
+  Future<void> _locate() async {
+    if (_inventory == null) return;
+    final ip = await widget.findIp();
+    final bssid = ip == null ? null : await widget.findWifi();
+    if (!mounted) return;
+    final moved = ip != _ip;
+    final known = bssid == null ? null : _inventory!.keyForBssid(bssid);
     setState(() {
-      _inventory = inventory;
       _ip = ip;
-      if (ip != null) {
-        _subnet = prefixOf(ip);
-        _subnetField.text = '$_subnet.0/24';
+      if (ip == null) return;
+      final subnet = prefixOf(ip);
+      var name = _nameField.text;
+      if (known != null && splitKey(known).$2 == subnet) {
+        name = splitKey(known).$1;
+      } else if (moved) {
+        // Offer a name only if exactly one network uses this subnet.
+        final same = [
+          for (final n in _inventory!.names)
+            if (_inventory!.isSaved(networkKey(n, subnet))) n,
+        ];
+        name = same.length == 1 ? same.single : '';
+      } else {
+        return;
       }
+      _nameField.text = name;
+      _subnetField.text = '$subnet.0/24';
+      _select(subnet);
+    });
+  }
+
+  /// Where this scan is saved.
+  String get _key => networkKey(_nameField.text, _subnet!);
+
+  /// What is on screen. A new name shows the unnamed list it is about to take.
+  String get _viewKey =>
+      !_inventory!.isSaved(_key) && _inventory!.isSaved(_subnet!)
+      ? _subnet!
+      : _key;
+
+  void _select(String? subnet) {
+    _subnet = subnet;
+    _alerts.clear();
+    _opened.clear();
+    _routeChanges = [];
+    _status = '';
+  }
+
+  void _useName(String name) {
+    setState(() {
+      _nameField.text = name;
+      _select(_subnet);
     });
   }
 
@@ -101,12 +169,7 @@ class _ScanPageState extends State<ScanPage> {
     final subnet = parseSubnet(text);
     setState(() {
       _error = null;
-      if (subnet != _subnet) {
-        _subnet = subnet;
-        _alerts.clear();
-        _opened.clear();
-        _status = '';
-      }
+      if (subnet != _subnet) _select(subnet);
     });
   }
 
@@ -187,11 +250,14 @@ class _ScanPageState extends State<ScanPage> {
       return;
     }
     final inventory = _inventory!;
+    inventory.adopt(subnet, _key);
+    final key = _key;
     final targets = subnetHosts('$subnet.0');
     // Gateway, DNS and announcements only describe the phone's own subnet.
     final local = subnet == prefixOf(ip);
     final route = local ? await currentRoute() : null;
     final announced = local ? await discover() : <String, Set<String>>{};
+    final bssid = local ? await widget.findWifi() : null;
     if (!mounted) return;
     final started = DateTime.now();
     var done = 0;
@@ -199,9 +265,10 @@ class _ScanPageState extends State<ScanPage> {
       _ip = ip;
       _announced = announced;
       _status = 'Scanning...';
-      inventory.network(subnet).lastScan = started;
+      inventory.network(key).lastScan = started;
+      if (bssid != null) inventory.remember(key, bssid);
       if (route != null) {
-        _routeChanges = inventory.watch(subnet, route.gateway, route.dns);
+        _routeChanges = inventory.watch(key, route.gateway, route.dns);
       }
     });
     _scan = scanNetwork(targets, probe: _probe).listen(
@@ -210,7 +277,7 @@ class _ScanPageState extends State<ScanPage> {
         _progress = done / targets.length;
         if (host == null) return;
         final change = inventory.record(
-          subnet,
+          key,
           host,
           started,
           isSelf: host.ip == ip,
@@ -252,7 +319,7 @@ class _ScanPageState extends State<ScanPage> {
   Future<void> _finish(String status, {bool complete = false}) async {
     _scan?.cancel();
     _scan = null;
-    final net = _inventory!.network(_subnet!);
+    final net = _inventory!.network(_key);
     final first = complete && !net.baselined;
     setState(() {
       _busy = false;
@@ -268,7 +335,7 @@ class _ScanPageState extends State<ScanPage> {
     ];
     if (found.isNotEmpty) {
       await notify(
-        '${found.join(', ')} · $_subnet.0/24',
+        '${found.join(', ')} · ${splitKey(_key).$1} $_subnet.0/24',
         [..._routeChanges, ..._alerts, ..._openedLines(net)].join(', '),
       );
     }
@@ -282,13 +349,13 @@ class _ScanPageState extends State<ScanPage> {
 
   void _show(String ip) {
     FocusManager.instance.primaryFocus?.unfocus();
-    final subnet = _subnet!;
+    final key = _viewKey;
     Navigator.of(context).push<void>(
       PageRouteBuilder(
         pageBuilder: (context, _, _) => ValueListenableBuilder(
           valueListenable: _changes,
           builder: (context, _, _) {
-            final net = _inventory!.network(subnet);
+            final net = _inventory!.network(key);
             final d = net.devices[ip];
             if (d == null) return const SizedBox.shrink();
             return DevicePage(
@@ -350,7 +417,7 @@ class _ScanPageState extends State<ScanPage> {
 
   void _forget(Device d) {
     setState(() {
-      _inventory!.forget(_subnet!, d.ip);
+      _inventory!.forget(_viewKey, d.ip);
       _alerts.remove(d.ip);
       _opened.remove(d.ip);
     });
@@ -359,7 +426,9 @@ class _ScanPageState extends State<ScanPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _changes.dispose();
+    _nameField.dispose();
     _scan?.cancel();
     _find?.cancel();
     _subnetField.dispose();
@@ -369,7 +438,9 @@ class _ScanPageState extends State<ScanPage> {
   @override
   Widget build(BuildContext context) {
     final c = SuTheme.of(context);
-    final net = _subnet == null ? null : _inventory?.network(_subnet!);
+    final net = _subnet == null || _inventory == null
+        ? null
+        : _inventory!.network(_viewKey);
     final devices = net?.sorted ?? const <Device>[];
     final untrusted = devices.where((d) => !d.trusted).length;
     return SafeArea(
@@ -388,6 +459,39 @@ class _ScanPageState extends State<ScanPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                SuTextField(
+                  controller: _nameField,
+                  label: 'Network name',
+                  hint: 'Home, Office, Cafe',
+                  helper:
+                      net != null && _viewKey != _key && net.devices.isNotEmpty
+                      ? 'Scan to give these ${net.devices.length} devices '
+                            'this name.'
+                      : 'Each name keeps its own device list.',
+                  enabled: !_busy && !_finding,
+                  onChanged: (_) => setState(() => _select(_subnet)),
+                ),
+                if (_inventory?.names case final names?
+                    when names.isNotEmpty) ...[
+                  const SizedBox(height: SuSpace.s2),
+                  Wrap(
+                    spacing: SuSpace.s2,
+                    runSpacing: SuSpace.s2,
+                    children: [
+                      for (final name in names)
+                        SuButton(
+                          label: name,
+                          kind: name == _nameField.text.trim()
+                              ? SuButtonKind.secondary
+                              : SuButtonKind.ghost,
+                          onPressed: _busy || _finding
+                              ? null
+                              : () => _useName(name),
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: SuSpace.s3),
                 SuTextField(
                   controller: _subnetField,
                   label: 'Subnet to scan',

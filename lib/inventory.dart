@@ -79,12 +79,19 @@ class Network {
     this.lastScan,
     this.gateway,
     this.dns = const [],
+    this.bssids = const [],
     Map<String, Device>? devices,
   }) : devices = devices ?? {};
 
   /// Gateway and DNS servers last seen while on this subnet.
   String? gateway;
   List<String> dns;
+
+  /// Wi-Fi access points this network was scanned from, to recognise it again.
+  List<String> bssids;
+
+  /// False for a network that was only looked at.
+  bool get isSaved => lastScan != null || gateway != null || devices.isNotEmpty;
 
   /// True once one full scan has finished. Alerts start after that.
   bool baselined;
@@ -98,7 +105,20 @@ class Network {
   static int _last(Device d) => int.parse(d.ip.split('.').last);
 }
 
-/// Scan results per /24 subnet, kept in one JSON file on the phone.
+/// A named network keeps its own list, so two places that use the same subnet
+/// stay apart. Unnamed scans are kept under the subnet alone.
+String networkKey(String name, String subnet) {
+  final clean = name.replaceAll('|', ' ').trim();
+  return clean.isEmpty ? subnet : '$clean|$subnet';
+}
+
+/// The name and subnet in a [networkKey].
+(String, String) splitKey(String key) {
+  final at = key.lastIndexOf('|');
+  return at < 0 ? ('', key) : (key.substring(0, at), key.substring(at + 1));
+}
+
+/// Scan results per network, kept in one JSON file on the phone.
 class Inventory {
   Inventory._(this._file, this._networks);
 
@@ -117,6 +137,7 @@ class Inventory {
             lastScan: last == null ? null : DateTime.parse(last),
             gateway: value['gateway'] as String?,
             dns: (value['dns'] as List? ?? []).cast<String>(),
+            bssids: (value['bssids'] as List? ?? []).cast<String>(),
             devices: {
               for (final d in value['devices'] as List)
                 d['ip'] as String: Device.fromJson(d as Map<String, dynamic>),
@@ -132,7 +153,42 @@ class Inventory {
     return Inventory._(file, networks);
   }
 
-  Network network(String subnet) => _networks.putIfAbsent(subnet, Network.new);
+  Network network(String key) => _networks.putIfAbsent(key, Network.new);
+
+  bool isSaved(String key) => _networks[key]?.isSaved ?? false;
+
+  /// Names the user has given to scanned networks.
+  List<String> get names => {
+    for (final MapEntry(:key, :value) in _networks.entries)
+      if (value.isSaved && splitKey(key).$1.isNotEmpty) splitKey(key).$1,
+  }.toList()..sort();
+
+  /// Gives the unnamed list of a subnet its name, unless that name has one.
+  void adopt(String subnet, String key) {
+    if (key == subnet || isSaved(key) || !isSaved(subnet)) return;
+    _networks[key] = _networks.remove(subnet)!;
+  }
+
+  /// The network last scanned from this access point.
+  String? keyForBssid(String bssid) {
+    final matches =
+        _networks.entries.where((e) => e.value.bssids.contains(bssid)).toList()
+          ..sort(
+            (a, b) => (b.value.lastScan ?? DateTime(0)).compareTo(
+              a.value.lastScan ?? DateTime(0),
+            ),
+          );
+    return matches.isEmpty ? null : matches.first.key;
+  }
+
+  /// An access point belongs to one network: the last one it was scanned as.
+  void remember(String key, String bssid) {
+    for (final net in _networks.values) {
+      net.bssids = net.bssids.where((b) => b != bssid).toList();
+    }
+    final net = network(key);
+    net.bssids = [...net.bssids, bssid];
+  }
 
   /// Saves [host] and reports what deserves an alert. `device` is true if it is
   /// unknown, or a trusted address now answers with a different name. `opened`
@@ -205,13 +261,15 @@ class Inventory {
   Future<void> save() => _writing = _writing.catchError((_) {}).then((_) async {
     final json = jsonEncode({
       for (final MapEntry(:key, :value) in _networks.entries)
-        key: {
-          'baselined': value.baselined,
-          'lastScan': value.lastScan?.toIso8601String(),
-          'gateway': value.gateway,
-          'dns': value.dns,
-          'devices': [for (final d in value.devices.values) d.toJson()],
-        },
+        if (value.isSaved)
+          key: {
+            'baselined': value.baselined,
+            'lastScan': value.lastScan?.toIso8601String(),
+            'gateway': value.gateway,
+            'dns': value.dns,
+            'bssids': value.bssids,
+            'devices': [for (final d in value.devices.values) d.toJson()],
+          },
     });
     final temp = File('${_file.path}.tmp');
     await temp.writeAsString(json, flush: true);

@@ -18,6 +18,15 @@ Future<Route?> currentRoute() async {
   }
 }
 
+/// The connected access point, if location was already allowed. Never asks.
+Future<String?> wifiId() async {
+  try {
+    return await _channel.invokeMethod<String>('bssid');
+  } on MissingPluginException {
+    return null;
+  }
+}
+
 /// Security of the connected Wi-Fi. Asks for location permission, which
 /// Android requires for this. Returns null if it cannot be read.
 Future<String?> wifiCapabilities() async {

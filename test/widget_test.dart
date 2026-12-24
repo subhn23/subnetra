@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/widgets.dart' show Scrollable;
+import 'package:flutter/widgets.dart' show EditableText, Scrollable;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:subnetra/cve.dart';
 import 'package:subnetra/discovery.dart';
@@ -209,6 +209,37 @@ void main() {
     expect(again.watch('10.0.0', '10.0.0.9', ['8.8.8.8']), hasLength(2));
   });
 
+  test('named networks on one subnet stay apart', () async {
+    final dir = Directory.systemTemp.createTempSync('subnetra');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/devices.json');
+    final inventory = await Inventory.load(file);
+    const net = '192.168.1';
+    final home = networkKey('Home', net);
+    final cafe = networkKey(' Cafe ', net);
+
+    // An earlier unnamed scan takes the first name given to it, once.
+    inventory.record(net, Host('$net.5', []), DateTime(2026));
+    inventory.adopt(net, home);
+    inventory.adopt(net, cafe);
+    expect(inventory.network(home).devices, hasLength(1));
+    expect(inventory.isSaved(net), isFalse);
+    expect(inventory.isSaved(cafe), isFalse);
+
+    inventory.record(cafe, Host('$net.9', []), DateTime(2026));
+    inventory.remember(home, 'aa');
+    inventory.remember(cafe, 'bb');
+    inventory.network(networkKey('Typo', net));
+    await inventory.save();
+
+    final again = await Inventory.load(file);
+    expect(again.names, ['Cafe', 'Home']);
+    expect(again.keyForBssid('bb'), cafe);
+    again.remember(home, 'bb');
+    expect(again.keyForBssid('bb'), home);
+    expect(splitKey(home), ('Home', net));
+  });
+
   test('a damaged file is set aside', () async {
     final dir = Directory.systemTemp.createTempSync('subnetra');
     addTearDown(() => dir.deleteSync(recursive: true));
@@ -228,6 +259,7 @@ void main() {
       SubnetraApp(
         load: () async => inventory,
         findIp: () async => '192.168.7.4',
+        findWifi: () async => null,
       ),
     );
     await tester.pumpAndSettle();
@@ -247,6 +279,7 @@ void main() {
       SubnetraApp(
         load: () async => inventory,
         findIp: () async => '192.168.7.4',
+        findWifi: () async => null,
       ),
     );
     await tester.pumpAndSettle();
@@ -262,5 +295,33 @@ void main() {
     await tester.tap(find.byIcon(LucideIcons.arrowLeft));
     await tester.pumpAndSettle();
     expect(find.text('23 Telnet'), findsNothing);
+  });
+
+  testWidgets('a known Wi-Fi fills in its name', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('subnetra');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final inventory = (await tester.runAsync(
+      () => Inventory.load(File('${dir.path}/devices.json')),
+    ))!;
+    for (final name in ['Home', 'Cafe']) {
+      final key = networkKey(name, '192.168.7');
+      inventory.record(key, Host('192.168.7.9', []), DateTime(2026));
+      inventory.remember(key, name);
+    }
+    await tester.pumpWidget(
+      SubnetraApp(
+        load: () async => inventory,
+        findIp: () async => '192.168.7.4',
+        findWifi: () async => 'Cafe',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<EditableText>(find.byType(EditableText).first)
+          .controller
+          .text,
+      'Cafe',
+    );
   });
 }

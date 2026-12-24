@@ -33,6 +33,7 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "route" -> result.success(route())
                     "wifi" -> wifi(result)
+                    "bssid" -> result.success(bssid())
                     else -> result.notImplemented()
                 }
             }
@@ -57,6 +58,15 @@ class MainActivity : FlutterActivity() {
             "gateway" to gateway,
             "dns" to link.dnsServers.mapNotNull { it.hostAddress }
         )
+    }
+
+    // Android hides the real value without location permission.
+    @Suppress("DEPRECATION")
+    private fun bssid(): String? {
+        val permission = Manifest.permission.ACCESS_FINE_LOCATION
+        if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) return null
+        val manager = applicationContext.getSystemService(WifiManager::class.java)
+        return manager.connectionInfo?.bssid?.takeIf { it != "02:00:00:00:00:00" }
     }
 
     private fun wifi(result: MethodChannel.Result) {
