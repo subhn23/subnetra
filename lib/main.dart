@@ -6,23 +6,31 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sutra_ui/sutra_ui.dart';
 
 import 'alerts.dart';
+import 'auto_scan.dart';
 import 'device_page.dart';
 import 'discovery.dart';
 import 'inventory.dart';
 import 'mark.dart';
 import 'netinfo.dart';
 import 'port_audit_page.dart';
-import 'probes.dart';
 import 'scanner.dart';
 
-void main() {
-  runApp(
-    SubnetraApp(
-      load: () async => Inventory.load(
-        File('${(await getApplicationSupportDirectory()).path}/devices.json'),
-      ),
-    ),
-  );
+Future<Inventory> _loadSaved() async => Inventory.load(
+  File('${(await getApplicationSupportDirectory()).path}/devices.json'),
+);
+
+void main() => runApp(SubnetraApp(load: _loadSaved));
+
+/// Started by Android for a scheduled scan, without a screen.
+@pragma('vm:entry-point')
+Future<void> backgroundScan() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  try {
+    final found = await autoScan(await _loadSaved());
+    if (found != null) await notify(found.title, found.text);
+  } finally {
+    await jobDone();
+  }
 }
 
 class SubnetraApp extends StatelessWidget {
@@ -113,6 +121,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   /// Fills in the subnet, and the name if this Wi-Fi was scanned before.
   Future<void> _locate() async {
     if (_inventory == null) return;
+    // Pick up what a scheduled scan saved while the app was away.
+    if (_inventory!.isStale) {
+      final fresh = await _inventory!.reload();
+      if (!mounted) return;
+      setState(() => _inventory = fresh);
+    }
     final ip = await widget.findIp();
     final bssid = ip == null ? null : await widget.findWifi();
     if (!mounted) return;
@@ -240,10 +254,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _status = 'Listening for announcements...';
     });
     await prepareAlerts();
+    await setScanning(true);
     // Without Wi-Fi the probes could leave over mobile data.
     final ip = await widget.findIp();
     if (!mounted) return;
     if (ip == null) {
+      await setScanning(false);
       setState(() {
         _busy = false;
         _status = 'Connect to Wi-Fi or Ethernet first.';
@@ -272,38 +288,25 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         _routeChanges = inventory.watch(key, route.gateway, route.dns);
       }
     });
-    _scan = scanNetwork(targets, probe: _probe).listen(
-      (host) => setState(() {
-        done++;
-        _progress = done / targets.length;
-        if (host == null) return;
-        final change = inventory.record(
-          key,
-          host,
-          started,
-          isSelf: host.ip == ip,
+    _scan = scanNetwork(targets, probe: (ip) => probeDevice(ip, _announced[ip]))
+        .listen(
+          (host) => setState(() {
+            done++;
+            _progress = done / targets.length;
+            if (host == null) return;
+            final change = inventory.record(
+              key,
+              host,
+              started,
+              isSelf: host.ip == ip,
+            );
+            if (change.device) _alerts.add(host.ip);
+            if (change.opened.isNotEmpty) _opened[host.ip] = change.opened;
+          }),
+          onError: (Object e) => _finish('Scan failed: $e'),
+          onDone: () => _finish('Scan complete.', complete: true),
+          cancelOnError: true,
         );
-        if (change.device) _alerts.add(host.ip);
-        if (change.opened.isNotEmpty) _opened[host.ip] = change.opened;
-      }),
-      onError: (Object e) => _finish('Scan failed: $e'),
-      onDone: () => _finish('Scan complete.', complete: true),
-      cancelOnError: true,
-    );
-  }
-
-  /// Port scan, then a closer look at whatever answered.
-  Future<Host?> _probe(String ip) async {
-    final announced = _announced[ip];
-    var host = await scanHost(ip);
-    // A device can ignore every probe and still announce itself.
-    if (host == null && announced != null) host = Host(ip, []);
-    if (host == null) return null;
-    final seen = await inspect(ip, host.openPorts);
-    return host
-      ..banners = seen.banners
-      ..findings = seen.findings
-      ..services = ([...?announced]..sort());
   }
 
   Future<void> _checkWifi() async {
@@ -322,6 +325,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     _scan = null;
     final net = _inventory!.network(_key);
     final first = complete && !net.baselined;
+    if (_ip != null && _subnet == prefixOf(_ip!) && net.gateway != null) {
+      net.router = await routerPrint(net.gateway!);
+    }
+    await setScanning(false);
+    if (!mounted) return;
     setState(() {
       _busy = false;
       if (complete) net.baselined = true;
@@ -398,6 +406,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     _save();
   }
 
+  Future<void> _setAuto(Network net, bool on) async {
+    if (on) await prepareAlerts();
+    setState(() => net.auto = on);
+    await _save();
+    await schedule(_inventory!.autoKeys.isNotEmpty);
+  }
+
   Future<void> _save() async {
     try {
       await _inventory!.save();
@@ -411,7 +426,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   void _trust(Device d, bool trusted) {
     setState(() {
       d.trusted = trusted;
-      if (trusted) _alerts.remove(d.ip);
+      if (trusted) {
+        d.flagged = false;
+        _alerts.remove(d.ip);
+      }
     });
     _save();
   }
@@ -555,6 +573,18 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                     'Gateway ${net!.gateway} · DNS ${net.dns.join(', ')}',
                     style: SuType.subtle(c),
                   ),
+                // Offered only for the network the phone is on, once scanned.
+                if (net != null &&
+                    (net.auto ||
+                        net.baselined &&
+                            net.router != null &&
+                            _ip != null &&
+                            _subnet == prefixOf(_ip!)))
+                  SuSwitchTile(
+                    label: 'Scan this network automatically',
+                    value: net.auto,
+                    onChanged: (on) => _setAuto(net, on),
+                  ),
                 const SizedBox(height: SuSpace.s2),
                 Text(
                   [
@@ -608,7 +638,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                     key: ValueKey('$_subnet ${d.ip}'),
                     device: d,
                     isSelf: d.ip == _ip,
-                    isNew: _alerts.contains(d.ip),
+                    isNew: d.flagged || _alerts.contains(d.ip),
                     seen: d.lastSeen == net!.lastScan,
                     onTap: () => _show(d.ip),
                   ),

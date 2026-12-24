@@ -112,6 +112,26 @@ Future<String?> serverHeader(
   }
 }
 
+/// The fingerprint of the certificate on a port, or an empty string.
+Future<String> certificateOf(String ip, int port) async {
+  SecureSocket? socket;
+  try {
+    // Accept any certificate: it is only compared, and nothing is sent.
+    socket = await SecureSocket.connect(
+      ip,
+      port,
+      timeout: const Duration(seconds: 3),
+      onBadCertificate: (_) => true,
+    );
+    final sha1 = socket.peerCertificate?.sha1 ?? const <int>[];
+    return sha1.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  } on IOException {
+    return '';
+  } finally {
+    socket?.destroy();
+  }
+}
+
 /// Certificate problems and outdated TLS versions.
 Future<({String? server, List<String> findings})> checkTls(
   String ip,

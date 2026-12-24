@@ -21,6 +21,8 @@ Flutter and [Sutra UI](https://github.com/subhn23/sutra_ui).
 - Reads service banners, and checks certificates and outdated TLS versions
 - Finds announced services with mDNS and UPnP
 - Warns when the gateway or DNS servers change
+- Optional hourly scan of networks you choose, with a notification only when
+  something changes
 - Lists the router's port forwards through UPnP, without changing anything
 - Checks the connected Wi-Fi for open, WEP, WPA, TKIP and WPS
 - Optional CVE lookup for a detected product version
@@ -32,7 +34,10 @@ product uses the NVD API but is not endorsed or certified by the NVD.
 The Wi-Fi check needs location permission, because Android requires it.
 
 ## Limits
-- Scans run only while you start them; there is no background monitoring.
+- Scheduled scans are off by default. Android decides when they run, often
+  later than hourly. A scan is skipped unless the gateway, DNS servers and
+  router match the saved network, but a look-alike network with a plain router
+  could still match.
 - Android hides MAC addresses, so devices are remembered by subnet and IP.
   A changed DHCP lease can look like a new device, and a device that takes a
   trusted address goes unnoticed unless its reverse DNS name differs.

@@ -17,6 +17,7 @@ class Device {
     this.banners = const {},
     this.findings = const [],
     this.services = const [],
+    this.flagged = false,
   });
 
   factory Device.fromJson(Map<String, dynamic> j) => Device(
@@ -34,6 +35,7 @@ class Device {
     },
     findings: (j['findings'] as List? ?? []).cast<String>(),
     services: (j['services'] as List? ?? []).cast<String>(),
+    flagged: j['flagged'] as bool? ?? false,
   );
 
   final String ip;
@@ -58,6 +60,9 @@ class Device {
   /// What the device announces through mDNS and UPnP.
   List<String> services;
 
+  /// Raised an alert and has not been trusted since.
+  bool flagged;
+
   Map<String, dynamic> toJson() => {
     'ip': ip,
     'name': name,
@@ -70,6 +75,7 @@ class Device {
     'banners': {for (final e in banners.entries) '${e.key}': e.value},
     'findings': findings,
     'services': services,
+    'flagged': flagged,
   };
 }
 
@@ -80,6 +86,8 @@ class Network {
     this.gateway,
     this.dns = const [],
     this.bssids = const [],
+    this.auto = false,
+    this.router,
     Map<String, Device>? devices,
   }) : devices = devices ?? {};
 
@@ -89,6 +97,12 @@ class Network {
 
   /// Wi-Fi access points this network was scanned from, to recognise it again.
   List<String> bssids;
+
+  /// The user asked for scheduled scans of this network.
+  bool auto;
+
+  /// What the router looked like at the last scan, to tell networks apart.
+  String? router;
 
   /// False for a network that was only looked at.
   bool get isSaved => lastScan != null || gateway != null || devices.isNotEmpty;
@@ -125,6 +139,21 @@ class Inventory {
   final File _file;
   final Map<String, Network> _networks;
 
+  DateTime? _stamp;
+
+  DateTime? get _onDisk => _file.existsSync() ? _file.lastModifiedSync() : null;
+
+  /// True if something else, such as a scheduled scan, has written the file.
+  bool get isStale => _onDisk != _stamp;
+
+  Future<Inventory> reload() => load(_file);
+
+  /// Names of the networks with scheduled scans switched on.
+  List<String> get autoKeys => [
+    for (final MapEntry(:key, :value) in _networks.entries)
+      if (value.auto) key,
+  ];
+
   static Future<Inventory> load(File file) async {
     final networks = <String, Network>{};
     if (file.existsSync()) {
@@ -138,6 +167,8 @@ class Inventory {
             gateway: value['gateway'] as String?,
             dns: (value['dns'] as List? ?? []).cast<String>(),
             bssids: (value['bssids'] as List? ?? []).cast<String>(),
+            auto: value['auto'] as bool? ?? false,
+            router: value['router'] as String?,
             devices: {
               for (final d in value['devices'] as List)
                 d['ip'] as String: Device.fromJson(d as Map<String, dynamic>),
@@ -150,7 +181,8 @@ class Inventory {
         await file.rename('${file.path}.bad');
       }
     }
-    return Inventory._(file, networks);
+    return Inventory._(file, networks)
+      .._stamp = (file.existsSync() ? file.lastModifiedSync() : null);
   }
 
   Network network(String key) => _networks.putIfAbsent(key, Network.new);
@@ -202,7 +234,9 @@ class Inventory {
     final net = network(subnet);
     final known = net.devices[host.ip];
     if (known == null) {
+      final alert = net.baselined && !isSelf;
       net.devices[host.ip] = Device(
+        flagged: alert,
         ip: host.ip,
         name: host.name,
         openPorts: host.openPorts,
@@ -213,7 +247,7 @@ class Inventory {
         findings: host.findings,
         services: host.services,
       );
-      return (device: net.baselined && !isSelf, opened: const <int>[]);
+      return (device: alert, opened: const <int>[]);
     }
     final opened = net.baselined
         ? host.openPorts.where((p) => !known.openPorts.contains(p)).toList()
@@ -221,7 +255,11 @@ class Inventory {
     final renamed =
         known.name != null && host.name != null && known.name != host.name;
     final alert = renamed && known.trusted && !isSelf;
-    if (alert) known.trusted = false;
+    if (alert) {
+      known
+        ..trusted = false
+        ..flagged = true;
+    }
     known
       ..name = host.name ?? known.name
       ..openPorts = host.openPorts
@@ -268,11 +306,14 @@ class Inventory {
             'gateway': value.gateway,
             'dns': value.dns,
             'bssids': value.bssids,
+            'auto': value.auto,
+            'router': value.router,
             'devices': [for (final d in value.devices.values) d.toJson()],
           },
     });
     final temp = File('${_file.path}.tmp');
     await temp.writeAsString(json, flush: true);
     await temp.rename(_file.path);
+    _stamp = _onDisk;
   });
 }
