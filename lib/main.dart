@@ -6,8 +6,12 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sutra_ui/sutra_ui.dart';
 
 import 'alerts.dart';
+import 'device_page.dart';
+import 'discovery.dart';
 import 'inventory.dart';
 import 'mark.dart';
+import 'netinfo.dart';
+import 'probes.dart';
 import 'scanner.dart';
 
 void main() {
@@ -46,6 +50,9 @@ class ScanPage extends StatefulWidget {
 
 class _ScanPageState extends State<ScanPage> {
   final _subnetField = TextEditingController();
+
+  /// Ticks on every change here, so an open device page stays current.
+  final _changes = ValueNotifier(0);
   Inventory? _inventory;
   StreamSubscription<Host?>? _scan;
   StreamSubscription<Host?>? _find;
@@ -59,6 +66,15 @@ class _ScanPageState extends State<ScanPage> {
   bool _busy = false;
   final _alerts = <String>{};
   final _opened = <String, List<int>>{};
+  var _routeChanges = <String>[];
+  var _wifi = <String>[];
+  Map<String, Set<String>> _announced = {};
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _changes.value++;
+  }
 
   @override
   void initState() {
@@ -156,7 +172,8 @@ class _ScanPageState extends State<ScanPage> {
       _progress = 0;
       _alerts.clear();
       _opened.clear();
-      _status = 'Scanning...';
+      _routeChanges = [];
+      _status = 'Listening for announcements...';
     });
     await prepareAlerts();
     // Without Wi-Fi the probes could leave over mobile data.
@@ -171,13 +188,23 @@ class _ScanPageState extends State<ScanPage> {
     }
     final inventory = _inventory!;
     final targets = subnetHosts('$subnet.0');
+    // Gateway, DNS and announcements only describe the phone's own subnet.
+    final local = subnet == prefixOf(ip);
+    final route = local ? await currentRoute() : null;
+    final announced = local ? await discover() : <String, Set<String>>{};
+    if (!mounted) return;
     final started = DateTime.now();
     var done = 0;
     setState(() {
       _ip = ip;
+      _announced = announced;
+      _status = 'Scanning...';
       inventory.network(subnet).lastScan = started;
+      if (route != null) {
+        _routeChanges = inventory.watch(subnet, route.gateway, route.dns);
+      }
     });
-    _scan = scanNetwork(targets).listen(
+    _scan = scanNetwork(targets, probe: _probe).listen(
       (host) => setState(() {
         done++;
         _progress = done / targets.length;
@@ -197,6 +224,31 @@ class _ScanPageState extends State<ScanPage> {
     );
   }
 
+  /// Port scan, then a closer look at whatever answered.
+  Future<Host?> _probe(String ip) async {
+    final announced = _announced[ip];
+    var host = await scanHost(ip);
+    // A device can ignore every probe and still announce itself.
+    if (host == null && announced != null) host = Host(ip, []);
+    if (host == null) return null;
+    final seen = await inspect(ip, host.openPorts);
+    return host
+      ..banners = seen.banners
+      ..findings = seen.findings
+      ..services = ([...?announced]..sort());
+  }
+
+  Future<void> _checkWifi() async {
+    setState(() => _wifi = []);
+    final capabilities = await wifiCapabilities();
+    if (!mounted) return;
+    setState(
+      () => _wifi = capabilities == null
+          ? ['Could not read it. Allow location and turn Location on.']
+          : wifiAdvice(capabilities),
+    );
+  }
+
   Future<void> _finish(String status, {bool complete = false}) async {
     _scan?.cancel();
     _scan = null;
@@ -212,11 +264,12 @@ class _ScanPageState extends State<ScanPage> {
     final found = [
       if (_alerts.isNotEmpty) '${_alerts.length} new device(s)',
       if (_opened.isNotEmpty) 'new ports on ${_opened.length} device(s)',
+      if (_routeChanges.isNotEmpty) 'gateway or DNS changed',
     ];
     if (found.isNotEmpty) {
       await notify(
         '${found.join(', ')} · $_subnet.0/24',
-        [..._alerts, ..._openedLines(net)].join(', '),
+        [..._routeChanges, ..._alerts, ..._openedLines(net)].join(', '),
       );
     }
     await _save();
@@ -224,8 +277,40 @@ class _ScanPageState extends State<ScanPage> {
 
   List<String> _openedLines(Network net) => [
     for (final MapEntry(:key, :value) in _opened.entries)
-      '${net.devices[key]?.label ?? key}: ${value.map(_portName).join(', ')}',
+      '${net.devices[key]?.label ?? key}: ${value.map(portName).join(', ')}',
   ];
+
+  void _show(String ip) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final subnet = _subnet!;
+    Navigator.of(context).push<void>(
+      PageRouteBuilder(
+        pageBuilder: (context, _, _) => ValueListenableBuilder(
+          valueListenable: _changes,
+          builder: (context, _, _) {
+            final net = _inventory!.network(subnet);
+            final d = net.devices[ip];
+            if (d == null) return const SizedBox.shrink();
+            return DevicePage(
+              device: d,
+              isSelf: ip == _ip,
+              seen: d.lastSeen == net.lastScan,
+              onTrust: (v) => _trust(d, v),
+              // A running scan owns the list, so no forgetting then.
+              onForget: _busy
+                  ? null
+                  : () {
+                      Navigator.of(context).pop();
+                      _forget(d);
+                    },
+              onRename: () => _rename(d),
+              onReview: () => _review(d),
+            );
+          },
+        ),
+      ),
+    );
+  }
 
   Future<void> _rename(Device d) async {
     final label = await showSuDialog<String>(
@@ -274,6 +359,7 @@ class _ScanPageState extends State<ScanPage> {
 
   @override
   void dispose() {
+    _changes.dispose();
     _scan?.cancel();
     _find?.cancel();
     _subnetField.dispose();
@@ -341,6 +427,20 @@ class _ScanPageState extends State<ScanPage> {
                   SuProgressBar(value: _progress),
                 ],
                 const SizedBox(height: SuSpace.s2),
+                SuButton(
+                  label: 'Check Wi-Fi security',
+                  kind: SuButtonKind.ghost,
+                  icon: LucideIcons.wifi,
+                  onPressed: _checkWifi,
+                ),
+                if (_wifi.isNotEmpty)
+                  Text(_wifi.join('\n'), style: SuType.body(c)),
+                if (net?.gateway != null)
+                  Text(
+                    'Gateway ${net!.gateway} · DNS ${net.dns.join(', ')}',
+                    style: SuType.subtle(c),
+                  ),
+                const SizedBox(height: SuSpace.s2),
                 Text(
                   [
                     if (_status.isNotEmpty) _status,
@@ -371,6 +471,12 @@ class _ScanPageState extends State<ScanPage> {
                     title: '${_alerts.length} new device(s)',
                     message: _alerts.join(', '),
                   ),
+                if (_routeChanges.isNotEmpty)
+                  SuNotification(
+                    status: SuStatus.warning,
+                    title: 'Gateway or DNS changed',
+                    message: _routeChanges.join('\n'),
+                  ),
                 if (_opened.isNotEmpty)
                   SuNotification(
                     status: SuStatus.warning,
@@ -389,11 +495,7 @@ class _ScanPageState extends State<ScanPage> {
                     isSelf: d.ip == _ip,
                     isNew: _alerts.contains(d.ip),
                     seen: d.lastSeen == net!.lastScan,
-                    // A running scan owns the list, so no forgetting then.
-                    onTrust: (v) => _trust(d, v),
-                    onForget: _busy ? null : () => _forget(d),
-                    onRename: () => _rename(d),
-                    onReview: () => _review(d),
+                    onTap: () => _show(d.ip),
                   ),
               ],
             ),
@@ -415,8 +517,6 @@ class _MarkPainter extends CustomPainter {
   @override
   bool shouldRepaint(_MarkPainter old) => old.color != color;
 }
-
-String _portName(int port) => '$port ${ports[port]?.service ?? 'unknown'}';
 
 class _LabelDialog extends StatefulWidget {
   const _LabelDialog(this.initial);
@@ -458,7 +558,11 @@ class _LabelDialogState extends State<_LabelDialog> {
   );
 }
 
-String _when(DateTime t) => t.toString().substring(0, 16);
+Map<Risk, Color> _riskColors(SuColors c) => {
+  Risk.info: c.positive,
+  Risk.medium: c.notice,
+  Risk.high: c.negative,
+};
 
 class _DeviceTile extends StatelessWidget {
   const _DeviceTile({
@@ -467,33 +571,26 @@ class _DeviceTile extends StatelessWidget {
     required this.isSelf,
     required this.isNew,
     required this.seen,
-    required this.onTrust,
-    required this.onForget,
-    required this.onRename,
-    required this.onReview,
+    required this.onTap,
   });
 
   final Device device;
   final bool isSelf;
   final bool isNew;
   final bool seen;
-  final ValueChanged<bool> onTrust;
-  final VoidCallback? onForget;
-  final VoidCallback onRename;
-  final VoidCallback onReview;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final c = SuTheme.of(context);
-    final colors = {
-      Risk.info: c.positive,
-      Risk.medium: c.notice,
-      Risk.high: c.negative,
-    };
     final d = device;
-    return SuAccordion(
-      title: [
-        d.label ?? d.ip,
+    final risk = riskOf(d.openPorts);
+    final count = d.openPorts.length;
+    return SuListTile(
+      leading: Icon(LucideIcons.monitorSmartphone, color: _riskColors(c)[risk]),
+      title: d.label ?? d.ip,
+      subtitle: [
+        if (d.label != null) d.ip,
         if (d.newPorts.isNotEmpty) 'NEW PORT',
         if (isSelf)
           'this phone'
@@ -501,61 +598,12 @@ class _DeviceTile extends StatelessWidget {
           'NEW'
         else if (d.trusted)
           'trusted',
-        if (riskOf(d.openPorts) != Risk.info)
-          '${riskOf(d.openPorts).name} risk',
+        if (count == 0) 'no open ports' else '$count open',
+        if (risk != Risk.info) '${risk.name} risk',
         if (!seen) 'not seen',
       ].join(' · '),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (d.label != null) Text(d.ip, style: SuType.code(c)),
-          if (d.name != null) Text(d.name!, style: SuType.code(c)),
-          Text(
-            'First seen ${_when(d.firstSeen)}\nLast seen ${_when(d.lastSeen)}',
-            style: SuType.subtle(c),
-          ),
-          if (d.openPorts.isEmpty)
-            Text('No checked ports open', style: SuType.body(c)),
-          for (final port in d.openPorts)
-            Padding(
-              padding: const EdgeInsets.only(top: SuSpace.s3),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${_portName(port)}${d.newPorts.contains(port) ? ' · NEW' : ''}',
-                    style: SuType.body(c).copyWith(
-                      color: colors[ports[port]?.risk ?? Risk.info],
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  Text(ports[port]?.advice ?? '', style: SuType.subtle(c)),
-                ],
-              ),
-            ),
-          if (d.newPorts.isNotEmpty)
-            SuButton(
-              label: 'Mark ports reviewed',
-              kind: SuButtonKind.tertiary,
-              icon: LucideIcons.check,
-              onPressed: onReview,
-            ),
-          SuButton(
-            label: d.label == null ? 'Add label' : 'Edit label',
-            kind: SuButtonKind.ghost,
-            icon: LucideIcons.pencil,
-            onPressed: onRename,
-          ),
-          SuSwitchTile(label: 'Trusted', value: d.trusted, onChanged: onTrust),
-          if (onForget != null)
-            SuButton(
-              label: 'Forget device',
-              kind: SuButtonKind.ghost,
-              icon: LucideIcons.trash2,
-              onPressed: onForget,
-            ),
-        ],
-      ),
+      trailing: Icon(LucideIcons.chevronRight, color: c.textSubtle),
+      onTap: onTap,
     );
   }
 }

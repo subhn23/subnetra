@@ -14,6 +14,9 @@ class Device {
     this.trusted = false,
     this.label,
     this.newPorts = const [],
+    this.banners = const {},
+    this.findings = const [],
+    this.services = const [],
   });
 
   factory Device.fromJson(Map<String, dynamic> j) => Device(
@@ -25,6 +28,12 @@ class Device {
     trusted: j['trusted'] as bool,
     label: j['label'] as String?,
     newPorts: (j['newPorts'] as List? ?? []).cast<int>(),
+    banners: {
+      for (final e in (j['banners'] as Map? ?? {}).entries)
+        int.parse(e.key as String): e.value as String,
+    },
+    findings: (j['findings'] as List? ?? []).cast<String>(),
+    services: (j['services'] as List? ?? []).cast<String>(),
   );
 
   final String ip;
@@ -40,6 +49,15 @@ class Device {
   /// Ports that opened since an earlier scan and are not yet reviewed.
   List<int> newPorts;
 
+  /// What each port says it runs.
+  Map<int, String> banners;
+
+  /// Certificate and TLS problems.
+  List<String> findings;
+
+  /// What the device announces through mDNS and UPnP.
+  List<String> services;
+
   Map<String, dynamic> toJson() => {
     'ip': ip,
     'name': name,
@@ -49,12 +67,24 @@ class Device {
     'trusted': trusted,
     'label': label,
     'newPorts': newPorts,
+    'banners': {for (final e in banners.entries) '${e.key}': e.value},
+    'findings': findings,
+    'services': services,
   };
 }
 
 class Network {
-  Network({this.baselined = false, this.lastScan, Map<String, Device>? devices})
-    : devices = devices ?? {};
+  Network({
+    this.baselined = false,
+    this.lastScan,
+    this.gateway,
+    this.dns = const [],
+    Map<String, Device>? devices,
+  }) : devices = devices ?? {};
+
+  /// Gateway and DNS servers last seen while on this subnet.
+  String? gateway;
+  List<String> dns;
 
   /// True once one full scan has finished. Alerts start after that.
   bool baselined;
@@ -85,6 +115,8 @@ class Inventory {
           networks[key as String] = Network(
             baselined: value['baselined'] as bool,
             lastScan: last == null ? null : DateTime.parse(last),
+            gateway: value['gateway'] as String?,
+            dns: (value['dns'] as List? ?? []).cast<String>(),
             devices: {
               for (final d in value['devices'] as List)
                 d['ip'] as String: Device.fromJson(d as Map<String, dynamic>),
@@ -121,6 +153,9 @@ class Inventory {
         firstSeen: at,
         lastSeen: at,
         trusted: isSelf,
+        banners: host.banners,
+        findings: host.findings,
+        services: host.services,
       );
       return (device: net.baselined && !isSelf, opened: const <int>[]);
     }
@@ -134,12 +169,32 @@ class Inventory {
     known
       ..name = host.name ?? known.name
       ..openPorts = host.openPorts
+      ..banners = host.banners
+      ..findings = host.findings
+      ..services = host.services
       // Unreviewed ports stay flagged for as long as they stay open.
       ..newPorts = host.openPorts
           .where((p) => opened.contains(p) || known.newPorts.contains(p))
           .toList()
       ..lastSeen = at;
     return (device: alert, opened: opened);
+  }
+
+  /// Remembers the gateway and DNS servers of the phone's own subnet and
+  /// describes what changed since last time.
+  List<String> watch(String subnet, String gateway, List<String> dns) {
+    final net = network(subnet);
+    final before = net.gateway;
+    final changes = [
+      if (before != null && before != gateway)
+        'Gateway changed from $before to $gateway.',
+      if (before != null && net.dns.join(', ') != dns.join(', '))
+        'DNS changed from ${net.dns.join(', ')} to ${dns.join(', ')}.',
+    ];
+    net
+      ..gateway = gateway
+      ..dns = dns;
+    return changes;
   }
 
   void forget(String subnet, String ip) => network(subnet).devices.remove(ip);
@@ -153,6 +208,8 @@ class Inventory {
         key: {
           'baselined': value.baselined,
           'lastScan': value.lastScan?.toIso8601String(),
+          'gateway': value.gateway,
+          'dns': value.dns,
           'devices': [for (final d in value.devices.values) d.toJson()],
         },
     });

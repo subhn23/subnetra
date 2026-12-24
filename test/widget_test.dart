@@ -1,9 +1,16 @@
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:flutter/widgets.dart' show Scrollable;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:subnetra/cve.dart';
+import 'package:subnetra/discovery.dart';
+import 'package:subnetra/netinfo.dart';
+import 'package:subnetra/probes.dart';
 import 'package:subnetra/inventory.dart';
 import 'package:subnetra/main.dart';
 import 'package:subnetra/scanner.dart';
+import 'package:sutra_ui/sutra_ui.dart' show LucideIcons;
 
 void main() {
   test('only private ranges are accepted', () {
@@ -120,6 +127,88 @@ void main() {
     expect(again.network(net).devices[ip]!.newPorts, isEmpty);
   });
 
+  test('reads banners and matches products', () async {
+    final server = await ServerSocket.bind('127.0.0.1', 0);
+    server.listen((s) {
+      s.write('SSH-2.0-OpenSSH_7.4p1\x07 Debian\r\n');
+      s.close();
+    });
+    final banner = await greeting('127.0.0.1', server.port);
+    await server.close();
+    expect(banner, 'SSH-2.0-OpenSSH_7.4p1  Debian');
+    expect(productOf(banner!)!.version, '7.4');
+    expect(productOf('nginx/1.18.0 (Ubuntu)')!.vendor, 'f5');
+    expect(productOf('SomethingElse'), isNull);
+  });
+
+  test('sorts CVEs by score', () {
+    Map<String, dynamic> cve(String id, num score) => {
+      'cve': {
+        'id': id,
+        'descriptions': [
+          {'lang': 'en', 'value': 'x'},
+        ],
+        'metrics': {
+          'cvssMetricV31': [
+            {
+              'cvssData': {'baseScore': score},
+            },
+          ],
+        },
+      },
+    };
+    final list = parseCves({
+      'vulnerabilities': [cve('A', 5), cve('B', 9.8)],
+    });
+    expect(list.map((c) => c.id), ['B', 'A']);
+  });
+
+  test('judges certificates and Wi-Fi', () {
+    final found = certificateFindings(
+      443,
+      subject: 'a',
+      issuer: 'a',
+      expires: DateTime(2020),
+      now: DateTime(2026),
+    );
+    expect(found, hasLength(2));
+    expect(wifiAdvice('[ESS]').single, startsWith('Open'));
+    expect(wifiAdvice('[WEP][ESS]').single, startsWith('WEP'));
+    expect(wifiAdvice('[WPA2-PSK-CCMP][WPS][ESS]'), hasLength(2));
+    expect(wifiAdvice('[RSN-SAE-CCMP][ESS]').single, contains('WPA3'));
+  });
+
+  test('reads mDNS replies and survives broken ones', () {
+    // Header with one answer: a PTR pointing at _ipp._tcp
+    final name = mdnsQuery().sublist(12, mdnsQuery().length - 4);
+    final target = [4, ...'_ipp'.codeUnits, 4, ...'_tcp'.codeUnits, 0];
+    final reply = Uint8List.fromList([
+      0, 0, 0x84, 0, 0, 0, 0, 1, 0, 0, 0, 0, //
+      ...name, 0, 12, 0, 1, 0, 0, 0, 120, 0, target.length, ...target,
+    ]);
+    expect(mdnsServices(reply), ['_ipp._tcp']);
+    expect(mdnsServices(reply.sublist(0, 30)), isEmpty);
+    // A name that points at itself.
+    expect(
+      mdnsServices(
+        Uint8List.fromList([0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0xc0, 12]),
+      ),
+      isEmpty,
+    );
+  });
+
+  test('flags gateway and DNS changes, but not the first sighting', () async {
+    final dir = Directory.systemTemp.createTempSync('subnetra');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/devices.json');
+    final inventory = await Inventory.load(file);
+    expect(inventory.watch('10.0.0', '10.0.0.1', ['10.0.0.1']), isEmpty);
+    await inventory.save();
+    final again = await Inventory.load(file);
+    expect(again.watch('10.0.0', '10.0.0.1', ['10.0.0.1']), isEmpty);
+    expect(again.watch('10.0.0', '10.0.0.9', ['8.8.8.8']), hasLength(2));
+  });
+
   test('a damaged file is set aside', () async {
     final dir = Directory.systemTemp.createTempSync('subnetra');
     addTearDown(() => dir.deleteSync(recursive: true));
@@ -145,5 +234,33 @@ void main() {
     expect(find.text('Scan'), findsOneWidget);
     expect(find.text('Find subnets'), findsOneWidget);
     expect(find.text('192.168.7.0/24'), findsWidgets);
+  });
+
+  testWidgets('a device opens its own page and comes back', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('subnetra');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final inventory = (await tester.runAsync(
+      () => Inventory.load(File('${dir.path}/devices.json')),
+    ))!;
+    inventory.record('192.168.7', Host('192.168.7.9', [23]), DateTime(2026));
+    await tester.pumpWidget(
+      SubnetraApp(
+        load: () async => inventory,
+        findIp: () async => '192.168.7.4',
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('192.168.7.9'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('192.168.7.9'));
+    await tester.pumpAndSettle();
+    expect(find.text('23 Telnet'), findsOneWidget);
+    expect(find.text('Scan'), findsNothing);
+    await tester.tap(find.byIcon(LucideIcons.arrowLeft));
+    await tester.pumpAndSettle();
+    expect(find.text('23 Telnet'), findsNothing);
   });
 }

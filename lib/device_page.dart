@@ -1,0 +1,231 @@
+import 'package:flutter/widgets.dart';
+import 'package:sutra_ui/sutra_ui.dart';
+
+import 'cve.dart';
+import 'inventory.dart';
+import 'scanner.dart';
+
+String portName(int port) => '$port ${ports[port]?.service ?? 'unknown'}';
+
+String _when(DateTime t) => t.toString().substring(0, 16);
+
+/// Everything known about one device, and what can be done with it.
+class DevicePage extends StatelessWidget {
+  const DevicePage({
+    super.key,
+    required this.device,
+    required this.isSelf,
+    required this.seen,
+    required this.onTrust,
+    required this.onForget,
+    required this.onRename,
+    required this.onReview,
+  });
+
+  final Device device;
+  final bool isSelf;
+  final bool seen;
+  final ValueChanged<bool> onTrust;
+  final VoidCallback? onForget;
+  final VoidCallback onRename;
+  final VoidCallback onReview;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = SuTheme.of(context);
+    final colors = {
+      Risk.info: c.positive,
+      Risk.medium: c.notice,
+      Risk.high: c.negative,
+    };
+    final d = device;
+    final risk = riskOf(d.openPorts);
+    // Opaque, or the list underneath would show through.
+    return ColoredBox(
+      color: c.background,
+      child: SafeArea(
+        child: ListView(
+          children: [
+            SuPageHeader(
+              title: d.label ?? d.ip,
+              subtitle: [
+                if (isSelf)
+                  'This phone'
+                else if (d.trusted)
+                  'Trusted'
+                else
+                  'Not trusted',
+                if (risk != Risk.info) '${risk.name} risk',
+                if (!seen) 'not seen in last scan',
+              ].join(' · '),
+              leading: SuIconButton(
+                icon: LucideIcons.arrowLeft,
+                semanticLabel: 'Back',
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(SuSpace.s4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (d.label != null) Text(d.ip, style: SuType.code(c)),
+                  if (d.name != null) Text(d.name!, style: SuType.code(c)),
+                  Text(
+                    'First seen ${_when(d.firstSeen)}\nLast seen ${_when(d.lastSeen)}',
+                    style: SuType.subtle(c),
+                  ),
+                  if (d.openPorts.isEmpty)
+                    Text('No checked ports open', style: SuType.body(c)),
+                  for (final port in d.openPorts)
+                    Padding(
+                      padding: const EdgeInsets.only(top: SuSpace.s3),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${portName(port)}${d.newPorts.contains(port) ? ' · NEW' : ''}',
+                            style: SuType.body(c).copyWith(
+                              color: colors[ports[port]?.risk ?? Risk.info],
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            ports[port]?.advice ?? '',
+                            style: SuType.subtle(c),
+                          ),
+                          if (d.banners[port] case final banner?) ...[
+                            Text(banner, style: SuType.code(c)),
+                            if (productOf(banner) case final product?)
+                              SuButton(
+                                label: 'Look up CVEs',
+                                kind: SuButtonKind.ghost,
+                                icon: LucideIcons.bug,
+                                onPressed: () => showSuDialog<void>(
+                                  context,
+                                  builder: (_) => _CveDialog(product),
+                                ),
+                              ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  for (final finding in d.findings)
+                    Padding(
+                      padding: const EdgeInsets.only(top: SuSpace.s3),
+                      child: Text(finding, style: SuType.body(c)),
+                    ),
+                  if (d.services.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: SuSpace.s3),
+                      child: Text(
+                        d.services.join('\n'),
+                        style: SuType.subtle(c),
+                      ),
+                    ),
+                  if (d.newPorts.isNotEmpty)
+                    SuButton(
+                      label: 'Mark ports reviewed',
+                      kind: SuButtonKind.tertiary,
+                      icon: LucideIcons.check,
+                      onPressed: onReview,
+                    ),
+                  SuButton(
+                    label: d.label == null ? 'Add label' : 'Edit label',
+                    kind: SuButtonKind.ghost,
+                    icon: LucideIcons.pencil,
+                    onPressed: onRename,
+                  ),
+                  SuSwitchTile(
+                    label: 'Trusted',
+                    value: d.trusted,
+                    onChanged: onTrust,
+                  ),
+                  if (onForget != null)
+                    SuButton(
+                      label: 'Forget device',
+                      kind: SuButtonKind.ghost,
+                      icon: LucideIcons.trash2,
+                      onPressed: onForget,
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Sends nothing until the user agrees.
+class _CveDialog extends StatefulWidget {
+  const _CveDialog(this.product);
+  final Product product;
+
+  @override
+  State<_CveDialog> createState() => _CveDialogState();
+}
+
+class _CveDialogState extends State<_CveDialog> {
+  Future<List<Cve>>? _result;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = SuTheme.of(context);
+    final p = widget.product;
+    return SuDialog(
+      title: '${p.name} ${p.version}',
+      actions: [
+        SuButton(
+          label: 'Close',
+          kind: SuButtonKind.secondary,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        if (_result == null)
+          SuButton(
+            label: 'Ask NVD',
+            onPressed: () => setState(() => _result = lookupCves(p)),
+          ),
+      ],
+      child: _result == null
+          ? const Text(
+              'This sends the product name and version to nvd.nist.gov over '
+              'the internet. No device addresses are sent.',
+            )
+          : FutureBuilder(
+              future: _result,
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return Text('Lookup failed: ${snapshot.error}');
+                }
+                final cves = snapshot.data;
+                if (cves == null) return const SuProgressBar();
+                return ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(context).height * 0.4,
+                  ),
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      Text(
+                        '${cves.length} possible. Vendors often fix flaws '
+                        'without changing the version, so verify each.',
+                        style: SuType.subtle(c),
+                      ),
+                      for (final cve in cves.take(10))
+                        Padding(
+                          padding: const EdgeInsets.only(top: SuSpace.s3),
+                          child: Text(
+                            '${cve.id} · ${cve.score}\n${cve.summary}',
+                            style: SuType.subtle(c),
+                          ),
+                        ),
+                    ],
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}

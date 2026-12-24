@@ -16,7 +16,17 @@ Flutter and [Sutra UI](https://github.com/subhn23/sutra_ui).
   for ports newly opened on known ones
 - Your own label for each device
 
-Nothing is uploaded: results stay in the app's private storage.
+- Reads service banners, and checks certificates and outdated TLS versions
+- Finds announced services with mDNS and UPnP
+- Warns when the gateway or DNS servers change
+- Checks the connected Wi-Fi for open, WEP, WPA, TKIP and WPS
+- Optional CVE lookup for a detected product version
+
+Results stay in the app's private storage. Nothing is uploaded, except that when
+you tap **Ask NVD** the product name and version go to `nvd.nist.gov`. This
+product uses the NVD API but is not endorsed or certified by the NVD.
+
+The Wi-Fi check needs location permission, because Android requires it.
 
 ## Limits
 - Scans run only while you start them; there is no background monitoring.
@@ -25,7 +35,9 @@ Nothing is uploaded: results stay in the app's private storage.
   trusted address goes unnoticed unless its reverse DNS name differs.
 - Two different networks using the same subnet share one saved list.
 - Devices that ignore ping and every checked port are not found.
-- Service names come from port numbers; versions are not detected.
+- Versions come from banners, which can be hidden or wrong. A CVE match is a
+  lead to verify, not proof.
+- mDNS, UPnP, gateway and DNS checks apply only to the phone's own subnet.
 
 ## Build
 Needs Flutter 3.47 or newer and the Android SDK.

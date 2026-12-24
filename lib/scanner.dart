@@ -87,6 +87,11 @@ class Host {
   Host(this.ip, this.openPorts, {this.name});
   final String ip;
   final String? name;
+
+  // Filled in by the deeper checks.
+  Map<int, String> banners = const {};
+  List<String> findings = const [];
+  List<String> services = const [];
   final List<int> openPorts;
 
   Risk get risk => riskOf(openPorts);
