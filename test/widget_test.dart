@@ -49,6 +49,11 @@ void main() {
     expect(Host('x', []).risk, Risk.info);
   });
 
+  test('gateway candidates are unique private subnets', () {
+    expect(gatewayCandidates.toSet().length, gatewayCandidates.length);
+    expect(gatewayCandidates.every(isPrivateIPv4), isTrue);
+  });
+
   test('reads a private /24 subnet', () {
     expect(parseSubnet('192.168.2.0/24'), '192.168.2');
     expect(parseSubnet(' 10.0.5 '), '10.0.5');
@@ -70,23 +75,50 @@ void main() {
       final now = DateTime(2026);
 
       expect(
-        inventory.record(net, Host('$net.1', [53], name: 'router'), now),
+        inventory.record(net, Host('$net.1', [53], name: 'router'), now).device,
         isFalse,
       );
       inventory.network(net)
         ..baselined = true
         ..devices['$net.1']!.trusted = true;
-      expect(inventory.record(net, Host('$net.9', []), now), isTrue);
-      expect(inventory.record(net, Host('$net.9', []), now), isFalse);
+      expect(inventory.record(net, Host('$net.9', []), now).device, isTrue);
+      expect(inventory.record(net, Host('$net.9', []), now).device, isFalse);
       await inventory.save();
 
       final again = await Inventory.load(file);
       expect(again.network(net).baselined, isTrue);
       expect(again.network(net).devices['$net.1']!.trusted, isTrue);
-      expect(again.record(net, Host('$net.1', [], name: 'other'), now), isTrue);
+      expect(
+        again.record(net, Host('$net.1', [], name: 'other'), now).device,
+        isTrue,
+      );
       expect(again.network(net).devices['$net.1']!.trusted, isFalse);
     },
   );
+
+  test('flags ports opened since the last scan, and keeps labels', () async {
+    final dir = Directory.systemTemp.createTempSync('subnetra');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/devices.json');
+    final inventory = await Inventory.load(file);
+    const net = '192.168.1';
+    const ip = '$net.5';
+    final now = DateTime(2026);
+
+    inventory.record(net, Host(ip, [80]), now);
+    inventory.network(net).baselined = true;
+    expect(inventory.record(net, Host(ip, [23, 80]), now).opened, [23]);
+    inventory.network(net).devices[ip]!.label = 'Hall camera';
+    expect(inventory.record(net, Host(ip, [23, 80]), now).opened, isEmpty);
+    await inventory.save();
+
+    final again = await Inventory.load(file);
+    final device = again.network(net).devices[ip]!;
+    expect(device.label, 'Hall camera');
+    expect(device.newPorts, [23]);
+    again.record(net, Host(ip, [80]), now);
+    expect(again.network(net).devices[ip]!.newPorts, isEmpty);
+  });
 
   test('a damaged file is set aside', () async {
     final dir = Directory.systemTemp.createTempSync('subnetra');
@@ -111,6 +143,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Scan'), findsOneWidget);
+    expect(find.text('Find subnets'), findsOneWidget);
     expect(find.text('192.168.7.0/24'), findsWidgets);
   });
 }

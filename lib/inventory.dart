@@ -12,6 +12,8 @@ class Device {
     required this.lastSeen,
     this.name,
     this.trusted = false,
+    this.label,
+    this.newPorts = const [],
   });
 
   factory Device.fromJson(Map<String, dynamic> j) => Device(
@@ -21,6 +23,8 @@ class Device {
     firstSeen: DateTime.parse(j['firstSeen'] as String),
     lastSeen: DateTime.parse(j['lastSeen'] as String),
     trusted: j['trusted'] as bool,
+    label: j['label'] as String?,
+    newPorts: (j['newPorts'] as List? ?? []).cast<int>(),
   );
 
   final String ip;
@@ -30,6 +34,12 @@ class Device {
   DateTime lastSeen;
   bool trusted;
 
+  /// The user's own name for the device.
+  String? label;
+
+  /// Ports that opened since an earlier scan and are not yet reviewed.
+  List<int> newPorts;
+
   Map<String, dynamic> toJson() => {
     'ip': ip,
     'name': name,
@@ -37,6 +47,8 @@ class Device {
     'firstSeen': firstSeen.toIso8601String(),
     'lastSeen': lastSeen.toIso8601String(),
     'trusted': trusted,
+    'label': label,
+    'newPorts': newPorts,
   };
 }
 
@@ -90,9 +102,15 @@ class Inventory {
 
   Network network(String subnet) => _networks.putIfAbsent(subnet, Network.new);
 
-  /// Saves [host] and returns true if it should raise an alert: it is unknown,
-  /// or a trusted address now answers with a different name.
-  bool record(String subnet, Host host, DateTime at, {bool isSelf = false}) {
+  /// Saves [host] and reports what deserves an alert. `device` is true if it is
+  /// unknown, or a trusted address now answers with a different name. `opened`
+  /// lists ports a known device did not have open last time.
+  ({bool device, List<int> opened}) record(
+    String subnet,
+    Host host,
+    DateTime at, {
+    bool isSelf = false,
+  }) {
     final net = network(subnet);
     final known = net.devices[host.ip];
     if (known == null) {
@@ -104,8 +122,11 @@ class Inventory {
         lastSeen: at,
         trusted: isSelf,
       );
-      return net.baselined && !isSelf;
+      return (device: net.baselined && !isSelf, opened: const <int>[]);
     }
+    final opened = net.baselined
+        ? host.openPorts.where((p) => !known.openPorts.contains(p)).toList()
+        : <int>[];
     final renamed =
         known.name != null && host.name != null && known.name != host.name;
     final alert = renamed && known.trusted && !isSelf;
@@ -113,8 +134,12 @@ class Inventory {
     known
       ..name = host.name ?? known.name
       ..openPorts = host.openPorts
+      // Unreviewed ports stay flagged for as long as they stay open.
+      ..newPorts = host.openPorts
+          .where((p) => opened.contains(p) || known.newPorts.contains(p))
+          .toList()
       ..lastSeen = at;
-    return alert;
+    return (device: alert, opened: opened);
   }
 
   void forget(String subnet, String ip) => network(subnet).devices.remove(ip);

@@ -195,10 +195,26 @@ Future<Host?> scanHost(
   ], name: await _nameOf(ip));
 }
 
+/// Addresses where routers usually sit, used to look for other subnets.
+final gatewayCandidates = <String>[
+  for (var i = 0; i < 256; i++) ...['192.168.$i.1', '192.168.$i.254'],
+  for (var i = 0; i <= 20; i++) '10.0.$i.1',
+  '10.1.1.1',
+  '10.10.10.1',
+  for (var i = 16; i <= 31; i++) '172.$i.0.1',
+];
+
+/// Checks one possible gateway by ping and the ports routers tend to have.
+Future<Host?> probeGateway(String ip) => scanHost(ip, portList: [53, 80, 443]);
+
 /// Scans [ips] a few at a time. Emits one event per address, null if silent.
-Stream<Host?> scanNetwork(List<String> ips, {int batch = 16}) async* {
+Stream<Host?> scanNetwork(
+  List<String> ips, {
+  int batch = 16,
+  Future<Host?> Function(String) probe = scanHost,
+}) async* {
   for (var i = 0; i < ips.length; i += batch) {
-    final results = await Future.wait(ips.skip(i).take(batch).map(scanHost));
+    final results = await Future.wait(ips.skip(i).take(batch).map(probe));
     for (final host in results) {
       yield host;
     }

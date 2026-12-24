@@ -10,8 +10,11 @@ Flutter and [Sutra UI](https://github.com/subhn23/sutra_ui).
 - Device discovery on a private `/24`, using ping and TCP connections
 - Checks 18 common ports and suggests how to close risky ones
 - Pick another private subnet that your router can reach
+- Find subnets by probing common gateway addresses
 - Results saved on the phone, with a trusted-device list
-- Alerts, in the app and as a notification, for devices not seen before
+- Alerts, in the app and as a notification, for devices not seen before and
+  for ports newly opened on known ones
+- Your own label for each device
 
 Nothing is uploaded: results stay in the app's private storage.
 
