@@ -41,6 +41,18 @@ DeviceType typeOf(Device d, {bool isSelf = false, bool isGateway = false}) {
   if (open(62078) || called(['iphone', 'ipad', 'android', 'galaxy'])) {
     return DeviceType.phone;
   }
+  // Before TVs and speakers: the announced model is more exact than the
+  // services. Macs announce AirPlay, and Google speakers announce Cast.
+  final model = modelOf(d) ?? '';
+  if (RegExp(r'^i?Mac[A-Za-z]*\d+,\d+$').hasMatch(model)) {
+    return DeviceType.computer;
+  }
+  if (RegExp(
+    r'nest (mini|audio)|home (mini|max)|speaker',
+    caseSensitive: false,
+  ).hasMatch(model)) {
+    return DeviceType.speaker;
+  }
   // Before TVs: Macs announce AirPlay too.
   if (called(['macbook', 'imac', 'laptop', 'desktop'])) {
     return DeviceType.computer;
@@ -69,4 +81,15 @@ DeviceType typeOf(Device d, {bool isSelf = false, bool isGateway = false}) {
   if (says(['synology', 'qnap', 'western digital'])) return DeviceType.storage;
   if (says(['sonos'])) return DeviceType.speaker;
   return DeviceType.unknown;
+}
+
+/// The model the device announced (from mDNS or UPnP), if any. Chromecast
+/// groups are virtual speakers made up of other devices, so they are skipped.
+String? modelOf(Device d) {
+  for (final line in d.services) {
+    if (!line.startsWith('Model: ')) continue;
+    final model = line.substring(7).trim();
+    if (model.isNotEmpty && model != 'Google Cast Group') return model;
+  }
+  return null;
 }

@@ -190,9 +190,55 @@ void main() {
       );
     });
 
+    test('a model beats the services it announces', () {
+      for (final mac in [
+        'Mac16,10',
+        'MacBookPro18,1',
+        'iMac21,1',
+        'Macmini9,1',
+      ]) {
+        expect(
+          typeOf(_device(['mDNS _airplay._tcp', 'Model: $mac'])),
+          DeviceType.computer,
+          reason: mac,
+        );
+      }
+      expect(
+        typeOf(_device(['mDNS _googlecast._tcp', 'Model: Google Nest Mini'])),
+        DeviceType.speaker,
+      );
+      // Not a Mac, not a speaker: the services still decide.
+      expect(
+        typeOf(_device(['mDNS _airplay._tcp', 'Model: AppleTV6,2'])),
+        DeviceType.tv,
+      );
+      expect(
+        typeOf(_device(['mDNS _googlecast._tcp', 'Model: Chromecast Ultra'])),
+        DeviceType.tv,
+      );
+    });
+
     test('is unchanged when no maker or model is known', () {
       expect(typeOf(_device(const [])), DeviceType.unknown);
       expect(typeOf(_device(['mDNS _ipp._tcp'])), DeviceType.printer);
+    });
+  });
+
+  group('model on the device row', () {
+    test('picks the announced model and skips cast groups', () {
+      expect(modelOf(_device(['Model: Google Nest Mini'])), 'Google Nest Mini');
+      expect(
+        modelOf(
+          _device(['Model: Google Cast Group', 'Model: Lenovo Smart Clock']),
+        ),
+        'Lenovo Smart Clock',
+      );
+      expect(modelOf(_device(['Model: Google Cast Group'])), isNull);
+    });
+
+    test('is absent when nothing was announced', () {
+      expect(modelOf(_device(const [])), isNull);
+      expect(modelOf(_device(['mDNS _ipp._tcp', 'Make: HP'])), isNull);
     });
   });
 }

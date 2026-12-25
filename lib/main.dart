@@ -1557,6 +1557,7 @@ class _DeviceTile extends StatelessWidget {
       title: d.label ?? d.ip,
       subtitle: [
         if (d.label != null) d.ip,
+        ?modelOf(d),
         if (type != DeviceType.unknown) type.label,
         if (d.newPorts.isNotEmpty) 'NEW PORT',
         if (isSelf)
