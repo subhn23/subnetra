@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart' show TextInputAction;
 import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:sutra_ui/sutra_ui.dart';
@@ -167,7 +168,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         return;
       }
       _nameField.text = name;
-      _subnetField.text = '$subnet.0/24';
+      _subnetField.text = subnet;
       _select(subnet);
     });
   }
@@ -249,6 +250,41 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     });
   }
 
+  void _editSubnet(String text) {
+    // Some number keyboards offer a comma where the dot should be.
+    if (text.contains(',')) {
+      _subnetField.value = _subnetField.value.copyWith(
+        text: text.replaceAll(',', '.'),
+      );
+    }
+    _pick(_subnetField.text);
+  }
+
+  /// The fixed end of the address, then one tap back to this phone's own
+  /// subnet, or to an empty field.
+  Widget _subnetTrailing(SuColors c) {
+    final text = _subnetField.text;
+    final own = _ip == null ? null : prefixOf(_ip!);
+    final away = own != null && parseSubnet(text) != own;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // Not shown after a whole address, which would read wrongly.
+        if (text.split('.').length == 3 && !text.endsWith('.'))
+          Text('.0/24', style: SuType.subtle(c)),
+        if (!_busy && !_finding && (away || text.isNotEmpty))
+          SuIconButton(
+            icon: away ? LucideIcons.locateFixed : LucideIcons.x,
+            semanticLabel: away ? "Use this phone's subnet" : 'Clear subnet',
+            onPressed: () {
+              _subnetField.text = away ? own : '';
+              _pick(_subnetField.text);
+            },
+          ),
+      ],
+    );
+  }
+
   Future<void> _findSubnets() async {
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
@@ -294,7 +330,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   }
 
   void _choose(String subnet) {
-    _subnetField.text = '$subnet.0/24';
+    _subnetField.text = subnet;
     _pick(_subnetField.text);
     setState(() => _tab = _Tab.scan);
   }
@@ -302,7 +338,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   Future<void> _start() async {
     final subnet = parseSubnet(_subnetField.text);
     if (subnet == null) {
-      setState(() => _error = 'Enter a private /24, such as 192.168.1.0/24');
+      setState(() => _error = 'Enter a private network, such as 192.168.1');
       return;
     }
     FocusManager.instance.primaryFocus?.unfocus();
@@ -621,6 +657,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     DeviceType typeFor(Device d) =>
         typeOf(d, isSelf: d.ip == _ip, isGateway: d.ip == net?.gateway);
     final query = _searchField.text;
+    final typed = parseSubnet(_subnetField.text);
     final shown = sortDevices([
       for (final d in devices)
         if ((only == null || d.risk == only) &&
@@ -658,6 +695,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
             message: _openedLines(net!).join('\n'),
           ),
         SuTextField(
+          key: const ValueKey('name'),
           controller: _nameField,
           label: 'Network name',
           hint: 'Home, Office, Cafe',
@@ -694,13 +732,20 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           ),
         const SizedBox(height: SuSpace.s3),
         SuTextField(
+          key: const ValueKey('subnet'),
           controller: _subnetField,
           label: 'Subnet to scan',
-          hint: '192.168.1.0/24',
+          hint: '192.168.1',
+          helper: typed == null
+              ? 'The first three numbers of a private network.'
+              : 'Scans $typed.1 to $typed.254',
           errorText: _error,
           enabled: !_busy && !_finding,
-          keyboardType: TextInputType.text,
-          onChanged: _pick,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          textInputAction: TextInputAction.go,
+          onChanged: _editSubnet,
+          onSubmitted: (_) => _start(),
+          trailing: _subnetTrailing(c),
         ),
         const SizedBox(height: SuSpace.s2),
         SuButton(
@@ -881,6 +926,17 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                           : '${splitKey(viewed).$1} $_subnet.0/24'.trim(),
                       onStopAccepting: (d, port) =>
                           _accept(viewed!, d, port, false),
+                    )
+                  : _tab == _Tab.scan
+                  ? SingleChildScrollView(
+                      key: const PageStorageKey(_Tab.scan),
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      padding: const EdgeInsets.all(SuSpace.s4),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: page,
+                      ),
                     )
                   : ListView(
                       // Each tab keeps its own scroll position.

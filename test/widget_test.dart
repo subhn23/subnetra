@@ -317,7 +317,38 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byIcon(LucideIcons.radar), findsOneWidget);
     expect(find.text('Find subnets'), findsOneWidget);
-    expect(find.text('192.168.7.0/24'), findsWidgets);
+    expect(find.text('192.168.7'), findsOneWidget);
+    expect(find.text('Scans 192.168.7.1 to 192.168.7.254'), findsOneWidget);
+  });
+
+  testWidgets('editing the subnet keeps the keyboard', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('subnetra');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final inventory = (await tester.runAsync(
+      () => Inventory.load(File('${dir.path}/devices.json')),
+    ))!;
+    inventory.record('192.168.7', Host('192.168.7.9', []), DateTime(2026));
+    await tester.pumpWidget(
+      SubnetraApp(
+        load: () async => inventory,
+        findIp: () async => '192.168.7.4',
+        findWifi: () async => null,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final field = find.byType(EditableText).last;
+    await tester.tap(field);
+    await tester.pumpAndSettle();
+    // Not a subnet for now, so the items above the field change.
+    await tester.enterText(field, '192.168.');
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
+    await tester.enterText(field, '10,0,5');
+    await tester.pumpAndSettle();
+    expect(find.text('Scans 10.0.5.1 to 10.0.5.254'), findsOneWidget);
+    await tester.tap(find.byIcon(LucideIcons.locateFixed));
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(field).controller.text, '192.168.7');
   });
 
   testWidgets('a device opens its own page and comes back', (tester) async {
