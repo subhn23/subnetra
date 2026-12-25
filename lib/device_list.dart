@@ -29,7 +29,7 @@ bool matchesQuery(Device d, DeviceType type, String query) {
 List<Device> sortDevices(List<Device> byAddress, DeviceSort sort) {
   if (sort == DeviceSort.address) return byAddress;
   int compare(Device a, Device b) => sort == DeviceSort.risk
-      ? riskOf(b.openPorts).index - riskOf(a.openPorts).index
+      ? b.risk.index - a.risk.index
       : b.firstSeen.compareTo(a.firstSeen);
   // List.sort is not stable, so the position settles equal devices.
   final indexed = byAddress.indexed.toList()

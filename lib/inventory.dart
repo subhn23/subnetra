@@ -18,6 +18,7 @@ class Device {
     this.findings = const [],
     this.services = const [],
     this.flagged = false,
+    this.accepted = const [],
   });
 
   factory Device.fromJson(Map<String, dynamic> j) => Device(
@@ -36,6 +37,7 @@ class Device {
     findings: (j['findings'] as List? ?? []).cast<String>(),
     services: (j['services'] as List? ?? []).cast<String>(),
     flagged: j['flagged'] as bool? ?? false,
+    accepted: (j['accepted'] as List? ?? []).cast<int>(),
   );
 
   final String ip;
@@ -63,6 +65,17 @@ class Device {
   /// Raised an alert and has not been trusted since.
   bool flagged;
 
+  /// Ports the user expects to be open here, so they no longer count as risk.
+  List<int> accepted;
+
+  /// Open ports that still count as risk.
+  List<int> get riskPorts => [
+    for (final port in openPorts)
+      if (!accepted.contains(port)) port,
+  ];
+
+  Risk get risk => riskOf(riskPorts);
+
   Map<String, dynamic> toJson() => {
     'ip': ip,
     'name': name,
@@ -76,6 +89,7 @@ class Device {
     'findings': findings,
     'services': services,
     'flagged': flagged,
+    'accepted': accepted,
   };
 }
 
@@ -365,6 +379,8 @@ class Inventory {
         ? known.openPorts.where((p) => !host.openPorts.contains(p)).toList()
         : <int>[];
     if (closed.isNotEmpty) net.log(at, '$who closed ${closed.join(', ')}');
+    // It may be a different device now, so nothing stays accepted.
+    if (renamed) known.accepted = [];
     known
       ..name = host.name ?? known.name
       ..openPorts = host.openPorts
@@ -397,6 +413,20 @@ class Inventory {
       ..gateway = gateway
       ..dns = dns;
     return changes;
+  }
+
+  void accept(String key, Device d, int port, bool accepted, DateTime at) {
+    d.accepted = [
+      for (final p in d.accepted)
+        if (p != port) p,
+      if (accepted) port,
+    ];
+    if (accepted) d.newPorts = d.newPorts.where((p) => p != port).toList();
+    network(key).log(
+      at,
+      '${d.label ?? d.ip}: ${accepted ? 'accepted' : 'no longer accepts'} '
+      'port $port',
+    );
   }
 
   void forget(String subnet, String ip) => network(subnet).devices.remove(ip);

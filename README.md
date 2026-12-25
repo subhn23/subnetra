@@ -17,6 +17,7 @@ Flutter and [Sutra UI](https://github.com/subhn23/sutra_ui).
 - Alerts, in the app and as a notification, for devices not seen before and
   for ports newly opened on known ones
 - Your own label for each device
+- Accept an expected port on a device, so it stops counting as risk
 - Guesses each device's type, such as router, printer or camera
 - Search devices by name, address, type or port, and sort by address, risk or
   newest

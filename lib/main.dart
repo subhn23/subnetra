@@ -464,6 +464,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                     },
               onRename: () => _rename(d),
               onReview: () => _review(d),
+              onAccept: (port, accepted) => _accept(key, d, port, accepted),
             );
           },
         ),
@@ -479,6 +480,15 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     if (label == null || !mounted) return;
     setState(() => d.label = label.trim().isEmpty ? null : label.trim());
     await _save();
+  }
+
+  void _accept(String key, Device d, int port, bool accepted) {
+    setState(() {
+      _inventory!.accept(key, d, port, accepted, DateTime.now());
+      if (accepted) _opened[d.ip]?.remove(port);
+      if (_opened[d.ip]?.isEmpty ?? false) _opened.remove(d.ip);
+    });
+    _save();
   }
 
   void _review(Device d) {
@@ -548,7 +558,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final untrusted = devices.where((d) => !d.trusted).length;
     final counts = {
       for (final risk in Risk.values)
-        risk: devices.where((d) => riskOf(d.openPorts) == risk).length,
+        risk: devices.where((d) => d.risk == risk).length,
     };
     // A level with nothing left in it no longer filters.
     final only = (counts[_only] ?? 0) > 0 ? _only : null;
@@ -557,7 +567,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final query = _searchField.text;
     final shown = sortDevices([
       for (final d in devices)
-        if ((only == null || riskOf(d.openPorts) == only) &&
+        if ((only == null || d.risk == only) &&
             matchesQuery(d, typeFor(d), query))
           d,
     ], _sort);
@@ -1058,7 +1068,7 @@ class _DeviceTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = SuTheme.of(context);
     final d = device;
-    final risk = riskOf(d.openPorts);
+    final risk = d.risk;
     final count = d.openPorts.length;
     return SuListTile(
       leading: Icon(type.icon, color: _riskColors(c)[risk]),
@@ -1074,6 +1084,8 @@ class _DeviceTile extends StatelessWidget {
         else if (d.trusted)
           'trusted',
         if (count == 0) 'no open ports' else '$count open',
+        if (count != d.riskPorts.length)
+          '${count - d.riskPorts.length} accepted',
         if (risk != Risk.info) '${risk.name} risk',
         if (!seen) 'not seen',
       ].join(' · '),

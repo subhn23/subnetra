@@ -24,6 +24,7 @@ class DevicePage extends StatelessWidget {
     required this.onForget,
     required this.onRename,
     required this.onReview,
+    required this.onAccept,
   });
 
   final Device device;
@@ -34,6 +35,37 @@ class DevicePage extends StatelessWidget {
   final VoidCallback? onForget;
   final VoidCallback onRename;
   final VoidCallback onReview;
+  final void Function(int port, bool accepted) onAccept;
+
+  /// What can be done about one open port.
+  Widget _actions(BuildContext context, int port) {
+    final banner = device.banners[port];
+    final product = banner == null ? null : productOf(banner);
+    final accepted = device.accepted.contains(port);
+    final buttons = [
+      if (product != null)
+        SuButton(
+          label: 'Look up CVEs',
+          kind: SuButtonKind.ghost,
+          icon: LucideIcons.bug,
+          onPressed: () =>
+              showSuDialog<void>(context, builder: (_) => _CveDialog(product)),
+        ),
+      // Only a port that counts as risk can be accepted.
+      if ((ports[port]?.risk ?? Risk.info) != Risk.info)
+        SuButton(
+          label: accepted ? 'Stop accepting' : 'Accept risk',
+          kind: SuButtonKind.ghost,
+          icon: accepted ? LucideIcons.undo2 : LucideIcons.shieldCheck,
+          onPressed: () => onAccept(port, !accepted),
+        ),
+    ];
+    return switch (buttons.length) {
+      0 => const SizedBox.shrink(),
+      1 => buttons.single,
+      _ => ButtonRow(children: buttons),
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -44,7 +76,7 @@ class DevicePage extends StatelessWidget {
       Risk.high: c.negative,
     };
     final d = device;
-    final risk = riskOf(d.openPorts);
+    final risk = d.risk;
     // Opaque, or the list underneath would show through.
     return ColoredBox(
       color: c.background,
@@ -91,9 +123,15 @@ class DevicePage extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '${portName(port)}${d.newPorts.contains(port) ? ' · NEW' : ''}',
+                            [
+                              portName(port),
+                              if (d.newPorts.contains(port)) 'NEW',
+                              if (d.accepted.contains(port)) 'accepted',
+                            ].join(' · '),
                             style: SuType.body(c).copyWith(
-                              color: colors[ports[port]?.risk ?? Risk.info],
+                              color: d.accepted.contains(port)
+                                  ? c.textSubtle
+                                  : colors[ports[port]?.risk ?? Risk.info],
                               fontWeight: FontWeight.w600,
                             ),
                           ),
@@ -106,19 +144,9 @@ class DevicePage extends StatelessWidget {
                               'ATT&CK ${t.id} · ${t.name}',
                               style: SuType.caption(c),
                             ),
-                          if (d.banners[port] case final banner?) ...[
+                          if (d.banners[port] case final banner?)
                             Text(banner, style: SuType.code(c)),
-                            if (productOf(banner) case final product?)
-                              SuButton(
-                                label: 'Look up CVEs',
-                                kind: SuButtonKind.ghost,
-                                icon: LucideIcons.bug,
-                                onPressed: () => showSuDialog<void>(
-                                  context,
-                                  builder: (_) => _CveDialog(product),
-                                ),
-                              ),
-                          ],
+                          _actions(context, port),
                         ],
                       ),
                     ),

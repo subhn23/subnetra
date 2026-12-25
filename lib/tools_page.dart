@@ -135,7 +135,7 @@ class HistoryPage extends StatelessWidget {
         Text('${securityScore(network)}/100', style: SuType.display(c)),
         Text(
           'Starts at 100. High-risk ports cost 10, medium 3, each untrusted '
-          'device or certificate finding 2.',
+          'device or certificate finding 2. Accepted ports cost nothing.',
           style: SuType.subtle(c),
         ),
         const SizedBox(height: SuSpace.s4),

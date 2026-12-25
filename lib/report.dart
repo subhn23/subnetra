@@ -8,7 +8,7 @@ int securityScore(Network net) {
   var score = 100;
   for (final d in net.devices.values) {
     if (d.lastSeen != net.lastScan) continue;
-    for (final port in d.openPorts) {
+    for (final port in d.riskPorts) {
       score -= switch (ports[port]?.risk) {
         Risk.high => 10,
         Risk.medium => 3,
@@ -29,7 +29,7 @@ String csvCell(String text) {
 }
 
 String csvReport(Network net) => [
-  'ip,label,name,trusted,ports,banners,findings,first_seen,last_seen',
+  'ip,label,name,trusted,ports,banners,findings,first_seen,last_seen,accepted_ports',
   for (final d in net.sorted)
     [
       d.ip,
@@ -41,6 +41,7 @@ String csvReport(Network net) => [
       d.findings.join('; '),
       d.firstSeen.toIso8601String(),
       d.lastSeen.toIso8601String(),
+      d.accepted.join(' '),
     ].map(csvCell).join(','),
 ].join('\r\n');
 
@@ -61,11 +62,13 @@ String textReport(Network net, String title, DateTime now) {
     for (final port in d.openPorts) {
       final info = ports[port];
       final technique = portTechniques[port];
+      final accepted = d.accepted.contains(port);
       out.writeln(
         '  $port ${info?.service ?? 'unknown'} [${info?.risk.name ?? 'info'}]'
-        '${technique == null ? '' : ' ${technique.id}'}',
+        '${technique == null ? '' : ' ${technique.id}'}'
+        '${accepted ? ' - accepted' : ''}',
       );
-      if (info != null && info.risk != Risk.info) {
+      if (info != null && info.risk != Risk.info && !accepted) {
         out.writeln('    Fix: ${info.advice}');
       }
     }

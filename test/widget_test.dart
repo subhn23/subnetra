@@ -7,6 +7,7 @@ import 'package:subnetra/cve.dart';
 import 'package:subnetra/discovery.dart';
 import 'package:subnetra/netinfo.dart';
 import 'package:subnetra/probes.dart';
+import 'package:subnetra/report.dart';
 import 'package:subnetra/inventory.dart';
 import 'package:subnetra/main.dart';
 import 'package:subnetra/scanner.dart';
@@ -125,6 +126,30 @@ void main() {
     expect(device.newPorts, [23]);
     again.record(net, Host(ip, [80]), now);
     expect(again.network(net).devices[ip]!.newPorts, isEmpty);
+  });
+
+  test('accepted ports cost nothing until the device changes name', () async {
+    final dir = Directory.systemTemp.createTempSync('subnetra');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/devices.json');
+    final inventory = await Inventory.load(file);
+    const net = '192.168.1';
+    const ip = '$net.1';
+    final now = DateTime(2026);
+    inventory.record(net, Host(ip, [23, 80], name: 'router'), now);
+    final network = inventory.network(net)..lastScan = now;
+    final device = network.devices[ip]!..trusted = true;
+    expect(securityScore(network), 87);
+
+    inventory.accept(net, device, 23, true, now);
+    expect(device.risk, Risk.medium);
+    expect(securityScore(network), 97);
+    await inventory.save();
+
+    final again = await Inventory.load(file);
+    expect(again.network(net).devices[ip]!.accepted, [23]);
+    again.record(net, Host(ip, [23], name: 'other'), now);
+    expect(again.network(net).devices[ip]!.accepted, isEmpty);
   });
 
   test('reads banners and matches products', () async {
@@ -295,6 +320,40 @@ void main() {
     await tester.tap(find.byIcon(LucideIcons.arrowLeft));
     await tester.pumpAndSettle();
     expect(find.text('23 Telnet'), findsNothing);
+  });
+
+  testWidgets('accepting a port removes it from the risk count', (
+    tester,
+  ) async {
+    final dir = Directory.systemTemp.createTempSync('subnetra');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final inventory = (await tester.runAsync(
+      () => Inventory.load(File('${dir.path}/devices.json')),
+    ))!;
+    inventory.record('192.168.7', Host('192.168.7.9', [23]), DateTime(2026));
+    await tester.pumpWidget(
+      SubnetraApp(
+        load: () async => inventory,
+        findIp: () async => '192.168.7.4',
+        findWifi: () async => null,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Devices (1)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('192.168.7.9'));
+    await tester.pumpAndSettle();
+    // Saving is real file work, so let it run.
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Accept risk'));
+      await inventory.save();
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('23 Telnet · accepted'), findsOneWidget);
+    await tester.tap(find.byIcon(LucideIcons.arrowLeft));
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('0 High risk'), findsOneWidget);
+    expect(find.bySemanticsLabel('1 Info risk'), findsOneWidget);
   });
 
   testWidgets('a risk count filters the device list', (tester) async {
