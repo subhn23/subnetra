@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-const _greetingPorts = [21, 22, 25];
+const _greetingPorts = [21, 22, 25, 110, 143];
 const _httpPorts = [80, 8080];
 const _tlsPorts = [443, 8443];
 
@@ -25,7 +25,10 @@ Future<Inspection> inspect(String ip, List<int> openPorts) async {
       () async {
         if (_greetingPorts.contains(port)) {
           final text = await greeting(ip, port);
-          if (text != null) banners[port] = text;
+          if (text != null) {
+            banners[port] = text;
+            findings.addAll(bannerFindings(port, text));
+          }
         } else if (_httpPorts.contains(port)) {
           final text = await serverHeader(ip, port);
           if (text != null) banners[port] = text;
@@ -38,6 +41,16 @@ Future<Inspection> inspect(String ip, List<int> openPorts) async {
   ]);
   findings.sort();
   return (banners: banners, findings: findings);
+}
+
+/// What a plain-text banner volunteers on its own, unprompted: nothing is
+/// sent to log in or guess a password.
+List<String> bannerFindings(int port, String banner) {
+  final lower = banner.toLowerCase();
+  return [
+    if (lower.contains('anonymous'))
+      '$port: banner mentions anonymous access. Confirm that is intended.',
+  ];
 }
 
 /// Reads until [done] accepts the text, the peer closes, or time runs out.
@@ -168,10 +181,16 @@ Future<({String? server, List<String> findings})> checkTls(
   } finally {
     socket?.destroy();
   }
-  for (final (minor, name) in [(1, 'TLS 1.0'), (2, 'TLS 1.1')]) {
+  for (final (minor, name) in [(0, 'SSLv3'), (1, 'TLS 1.0'), (2, 'TLS 1.1')]) {
     if (await acceptsTls(ip, port, minor, timeout: timeout)) {
       findings.add('$port: accepts outdated $name. Turn it off.');
     }
+  }
+  if (await acceptsWeakCiphers(ip, port, timeout: timeout)) {
+    findings.add(
+      '$port: will negotiate a weak cipher (RC4, DES, 3DES or none). '
+      'Restrict it to strong ciphers only.',
+    );
   }
   return (server: server, findings: findings);
 }
@@ -199,25 +218,67 @@ Future<bool> acceptsTls(
   int minor, {
   Duration timeout = const Duration(seconds: 3),
 }) async {
+  final reply = await _hello(ip, port, clientHello(minor), timeout);
+  return reply != null &&
+      reply.codeUnitAt(9) == 3 &&
+      reply.codeUnitAt(10) == minor;
+}
+
+/// Suites with no encryption, export-grade or long-broken ciphers: the kind
+/// a strong server refuses outright.
+const weakCipherSuites = [
+  0x0001, 0x0002, // NULL
+  0x0003, 0x0006, 0x0008, // export RC4/RC2/DES
+  0x0004, 0x0005, // RC4
+  0x0009, 0x000a, // DES, 3DES
+];
+
+/// True if the server accepts TLS 1.2 offering only [weakCipherSuites]: it
+/// must then have chosen one of them. Nothing is sent beyond the handshake.
+Future<bool> acceptsWeakCiphers(
+  String ip,
+  int port, {
+  Duration timeout = const Duration(seconds: 3),
+}) async {
+  final reply = await _hello(
+    ip,
+    port,
+    clientHello(3, suites: weakCipherSuites),
+    timeout,
+  );
+  return reply != null;
+}
+
+/// Sends a ClientHello and returns the reply if it is a ServerHello, up to
+/// the chosen protocol version. Null on any other reply, or none.
+Future<String?> _hello(
+  String ip,
+  int port,
+  Uint8List hello,
+  Duration timeout,
+) async {
   Socket? socket;
   try {
     socket = await Socket.connect(ip, port, timeout: timeout);
-    socket.add(clientHello(minor));
+    socket.add(hello);
     // Record header (5), handshake header (4), then the chosen version.
     final reply = await _read(socket, (t) => t.length >= 11, timeout);
     return reply.length >= 11 &&
-        reply.codeUnitAt(0) == 0x16 && // handshake
-        reply.codeUnitAt(5) == 0x02 && // ServerHello
-        reply.codeUnitAt(9) == 3 &&
-        reply.codeUnitAt(10) == minor;
+            reply.codeUnitAt(0) == 0x16 && // handshake
+            reply.codeUnitAt(5) ==
+                0x02 // ServerHello
+        ? reply
+        : null;
   } on IOException {
-    return false;
+    return null;
   } finally {
     socket?.destroy();
   }
 }
 
-Uint8List clientHello(int minor) {
+const _normalSuites = [0xc014, 0xc013, 0xc00a, 0xc009, 0x35, 0x2f, 0x0a];
+
+Uint8List clientHello(int minor, {List<int> suites = _normalSuites}) {
   List<int> u16(int n) => [n >> 8, n & 0xff];
   List<int> sized(List<int> data) => [...u16(data.length), ...data];
   final random = Random.secure();
@@ -229,10 +290,7 @@ Uint8List clientHello(int minor) {
     3, minor,
     for (var i = 0; i < 32; i++) random.nextInt(256),
     0, // no session id
-    ...sized([
-      for (final suite in [0xc014, 0xc013, 0xc00a, 0xc009, 0x35, 0x2f, 0x0a])
-        ...u16(suite),
-    ]),
+    ...sized([for (final suite in suites) ...u16(suite)]),
     1, 0, // no compression
     ...sized(extensions),
   ];

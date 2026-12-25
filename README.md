@@ -48,7 +48,9 @@ All data shown is made up.
 - Search devices by name, address, type or port, and sort by address, risk or
   newest
 
-- Reads service banners, and checks certificates and outdated TLS versions
+- Reads service banners, including POP3 and IMAP, and checks certificates,
+  outdated TLS versions (down to SSLv3) and whether weak ciphers are accepted
+- Notes when a banner itself mentions anonymous access, without logging in
 - Finds announced services with mDNS and UPnP
 - Warns when a Wi-Fi name you have scanned shows new hardware or weaker
   security, a possible evil twin (needs location permission)

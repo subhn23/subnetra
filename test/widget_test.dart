@@ -215,6 +215,28 @@ void main() {
     expect(wifiAdvice('[RSN-SAE-CCMP][ESS]').single, contains('WPA3'));
   });
 
+  test('notes what a banner volunteers, without logging in', () {
+    expect(bannerFindings(21, '220 Anonymous FTP ready'), hasLength(1));
+    expect(bannerFindings(21, '220 vsFTPd ready'), isEmpty);
+  });
+
+  test('a ClientHello carries the version and cipher suites asked for', () {
+    final hello = clientHello(2, suites: weakCipherSuites);
+    // Record header says TLS 1.0 (required), the body says TLS 1.1.
+    expect(hello.sublist(0, 3), [0x16, 3, 1]);
+    expect(hello[9], 3);
+    expect(hello[10], 2);
+    final offered = {
+      for (var i = 0; i + 1 < hello.length; i += 2)
+        hello[i] << 8 | hello[i + 1],
+    };
+    expect(
+      offered.intersection(weakCipherSuites.toSet()),
+      weakCipherSuites.toSet(),
+    );
+    expect(offered.contains(0xc02f), isFalse); // a strong suite, not offered
+  });
+
   test('reads mDNS replies and survives broken ones', () {
     // Header with one answer: a PTR pointing at _ipp._tcp
     final name = mdnsQuery().sublist(12, mdnsQuery().length - 4);
