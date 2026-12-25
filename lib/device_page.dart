@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:sutra_ui/sutra_ui.dart';
 
 import 'attack.dart';
+import 'button_row.dart';
 import 'cve.dart';
 import 'inventory.dart';
 import 'scanner.dart';
@@ -136,24 +137,28 @@ class DevicePage extends StatelessWidget {
                       icon: LucideIcons.check,
                       onPressed: onReview,
                     ),
-                  SuButton(
-                    label: d.label == null ? 'Add label' : 'Edit label',
-                    kind: SuButtonKind.ghost,
-                    icon: LucideIcons.pencil,
-                    onPressed: onRename,
-                  ),
                   SuSwitchTile(
                     label: 'Trusted',
                     value: d.trusted,
                     onChanged: onTrust,
                   ),
-                  if (onForget != null)
-                    SuButton(
-                      label: 'Forget device',
-                      kind: SuButtonKind.ghost,
-                      icon: LucideIcons.trash2,
-                      onPressed: onForget,
-                    ),
+                  ButtonRow(
+                    children: [
+                      SuButton(
+                        label: d.label == null ? 'Add label' : 'Edit label',
+                        kind: SuButtonKind.ghost,
+                        icon: LucideIcons.pencil,
+                        onPressed: onRename,
+                      ),
+                      if (onForget != null)
+                        SuButton(
+                          label: 'Forget device',
+                          kind: SuButtonKind.ghost,
+                          icon: LucideIcons.trash2,
+                          onPressed: onForget,
+                        ),
+                    ],
+                  ),
                 ],
               ),
             ),

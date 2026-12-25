@@ -8,6 +8,7 @@ import 'package:sutra_ui/sutra_ui.dart';
 import 'alerts.dart';
 import 'attack.dart';
 import 'auto_scan.dart';
+import 'button_row.dart';
 import 'device_page.dart';
 import 'evil_twin.dart';
 import 'discovery.dart';
@@ -598,54 +599,63 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           onChanged: _pick,
         ),
         const SizedBox(height: SuSpace.s3),
-        SuButton(
-          label: _busy ? 'Stop' : 'Scan',
-          icon: _busy ? LucideIcons.square : LucideIcons.radar,
-          onPressed: _inventory == null || _finding
-              ? null
-              : !_busy
-              ? _start
-              : _scan == null
-              ? null
-              : () => _finish('Scan stopped.'),
+        ButtonRow(
+          children: [
+            SuButton(
+              label: _busy ? 'Stop' : 'Scan',
+              icon: _busy ? LucideIcons.square : LucideIcons.radar,
+              onPressed: _inventory == null || _finding
+                  ? null
+                  : !_busy
+                  ? _start
+                  : _scan == null
+                  ? null
+                  : () => _finish('Scan stopped.'),
+            ),
+            SuButton(
+              label: _finding ? 'Stop search' : 'Find subnets',
+              kind: SuButtonKind.tertiary,
+              icon: _finding ? LucideIcons.square : LucideIcons.search,
+              onPressed: _inventory == null || _busy
+                  ? null
+                  : !_finding
+                  ? _findSubnets
+                  : _find == null
+                  ? null
+                  : () => _endFind('Search stopped.'),
+            ),
+          ],
         ),
         const SizedBox(height: SuSpace.s2),
-        SuButton(
-          label: _finding ? 'Stop search' : 'Find subnets',
-          kind: SuButtonKind.tertiary,
-          icon: _finding ? LucideIcons.square : LucideIcons.search,
-          onPressed: _inventory == null || _busy
-              ? null
-              : !_finding
-              ? _findSubnets
-              : _find == null
-              ? null
-              : () => _endFind('Search stopped.'),
-        ),
-        const SizedBox(height: SuSpace.s2),
-        SuButton(
-          label: 'Check Wi-Fi security',
-          kind: SuButtonKind.ghost,
-          icon: LucideIcons.wifi,
-          onPressed: _checkWifi,
-        ),
-        SuButton(
-          label: 'More tools',
-          kind: SuButtonKind.ghost,
-          icon: LucideIcons.wrench,
-          onPressed: () {
-            final shown = _subnet == null ? null : _viewKey;
-            Navigator.of(context).push<void>(
-              PageRouteBuilder(
-                pageBuilder: (_, _, _) => ToolsPage(
-                  network: shown == null ? null : _inventory?.network(shown),
-                  title: shown == null
-                      ? ''
-                      : '${splitKey(shown).$1} $_subnet.0/24'.trim(),
-                ),
-              ),
-            );
-          },
+        ButtonRow(
+          children: [
+            SuButton(
+              label: 'Wi-Fi check',
+              kind: SuButtonKind.ghost,
+              icon: LucideIcons.wifi,
+              onPressed: _checkWifi,
+            ),
+            SuButton(
+              label: 'More tools',
+              kind: SuButtonKind.ghost,
+              icon: LucideIcons.wrench,
+              onPressed: () {
+                final shown = _subnet == null ? null : _viewKey;
+                Navigator.of(context).push<void>(
+                  PageRouteBuilder(
+                    pageBuilder: (_, _, _) => ToolsPage(
+                      network: shown == null
+                          ? null
+                          : _inventory?.network(shown),
+                      title: shown == null
+                          ? ''
+                          : '${splitKey(shown).$1} $_subnet.0/24'.trim(),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
         ),
         if (_wifi.isNotEmpty) Text(_wifi.join('\n'), style: SuType.body(c)),
         if (net?.gateway != null)
