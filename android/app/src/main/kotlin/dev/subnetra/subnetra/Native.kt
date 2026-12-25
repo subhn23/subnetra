@@ -34,6 +34,19 @@ object Native {
         )
     }
 
+    /** The size of the Wi-Fi or Ethernet subnet, such as 24. */
+    fun prefix(context: Context): Int? {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        val network = manager.allNetworks.firstOrNull {
+            val c = manager.getNetworkCapabilities(it) ?: return@firstOrNull false
+            !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                (c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    c.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+        } ?: return null
+        return manager.getLinkProperties(network)?.linkAddresses
+            ?.firstOrNull { it.address is Inet4Address }?.prefixLength
+    }
+
     fun allowed(context: Context) = Build.VERSION.SDK_INT < 33 ||
         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
         PackageManager.PERMISSION_GRANTED

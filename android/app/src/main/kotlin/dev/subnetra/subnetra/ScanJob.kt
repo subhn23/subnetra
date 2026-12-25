@@ -40,6 +40,16 @@ class ScanJob : JobService() {
                     result.success(null)
                 }
             }
+        MethodChannel(started.dartExecutor.binaryMessenger, "subnetra/extras")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "widget") {
+                    Extras.widget(
+                        this, call.argument("high")!!, call.argument("medium")!!,
+                        call.argument("about")!!
+                    )
+                }
+                result.success(null)
+            }
         MethodChannel(started.dartExecutor.binaryMessenger, "subnetra/job")
             .setMethodCallHandler { _, result ->
                 result.success(null)

@@ -22,6 +22,9 @@ enum DeviceType {
 /// A guess from what the device announces, its open ports and its hostname.
 /// Any of them can be missing or misleading.
 DeviceType typeOf(Device d, {bool isSelf = false, bool isGateway = false}) {
+  // The user's own choice beats any guess.
+  final chosen = DeviceType.values.asNameMap()[d.kind];
+  if (chosen != null) return chosen;
   if (isSelf) return DeviceType.phone;
   if (isGateway) return DeviceType.router;
   final name = (d.name ?? '').toLowerCase();

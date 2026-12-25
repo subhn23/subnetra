@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sutra_ui/sutra_ui.dart';
 
 import 'alerts.dart';
+import 'app_lock.dart';
 import 'attack.dart';
 import 'auto_scan.dart';
 import 'button_row.dart';
@@ -14,6 +15,7 @@ import 'device_list.dart';
 import 'device_page.dart';
 import 'device_type.dart';
 import 'evil_twin.dart';
+import 'extras_channel.dart';
 import 'discovery.dart';
 import 'inventory.dart';
 import 'mark.dart';
@@ -28,7 +30,19 @@ Future<Inventory> _loadSaved() async => Inventory.load(
   File('${(await getApplicationSupportDirectory()).path}/devices.json'),
 );
 
-void main() => runApp(SubnetraApp(load: _loadSaved));
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  // Known before the first frame, so a locked app never shows its lists.
+  runApp(
+    SubnetraApp(
+      load: _loadSaved,
+      locked: await lockEnabled(),
+      findPrefix: currentPrefix,
+    ),
+  );
+}
+
+Future<int?> _noPrefix() async => null;
 
 /// Started by Android for a scheduled scan, without a screen.
 @pragma('vm:entry-point')
@@ -48,17 +62,29 @@ class SubnetraApp extends StatelessWidget {
     required this.load,
     this.findIp = localIp,
     this.findWifi = currentWifi,
+    this.findPrefix = _noPrefix,
+    this.locked = false,
   });
 
   final Future<Inventory> Function() load;
   final Future<String?> Function() findIp;
   final Future<Wifi?> Function() findWifi;
+  final Future<int?> Function() findPrefix;
+  final bool locked;
 
   @override
   Widget build(BuildContext context) => SuApp(
     title: 'Subnetra',
     accent: SuAccents.teal.seed,
-    home: ScanPage(load: load, findIp: findIp, findWifi: findWifi),
+    home: LockGate(
+      locked: locked,
+      child: ScanPage(
+        load: load,
+        findIp: findIp,
+        findWifi: findWifi,
+        findPrefix: findPrefix,
+      ),
+    ),
   );
 }
 
@@ -70,11 +96,13 @@ class ScanPage extends StatefulWidget {
     required this.load,
     required this.findIp,
     required this.findWifi,
+    required this.findPrefix,
   });
 
   final Future<Inventory> Function() load;
   final Future<String?> Function() findIp;
   final Future<Wifi?> Function() findWifi;
+  final Future<int?> Function() findPrefix;
 
   @override
   State<ScanPage> createState() => _ScanPageState();
@@ -114,6 +142,20 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   final _searchField = TextEditingController();
   var _sort = DeviceSort.address;
 
+  /// The size of the phone's own subnet, if Android says.
+  int? _prefix;
+
+  /// Times the running scan or search, to estimate what is left.
+  final _clock = Stopwatch();
+
+  /// What the last full scan found different.
+  var _summary = <String>[];
+
+  /// Ports the network answers itself on the subnet last scanned, and the
+  /// saved addresses that had only those.
+  var _ignored = <int>{};
+  var _doubtful = <String>{};
+
   @override
   void setState(VoidCallback fn) {
     super.setState(fn);
@@ -151,14 +193,16 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     }
     final ip = await widget.findIp();
     final wifi = ip == null ? null : await widget.findWifi();
+    final prefix = ip == null ? null : await widget.findPrefix();
     if (!mounted) return;
     _checkTwin(wifi);
+    _prefix = prefix;
     final moved = ip != _ip;
     final known = wifi == null ? null : _inventory!.keyForBssid(wifi.bssid);
     setState(() {
       _ip = ip;
       if (ip == null) return;
-      var subnet = prefixOf(ip);
+      var subnet = _ownSubnet(ip);
       var name = _nameField.text;
       if (known != null && inSubnet(ip, splitKey(known).$2)) {
         subnet = splitKey(known).$2;
@@ -177,6 +221,19 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _showSubnet(subnet);
       _select(subnet);
     });
+  }
+
+  /// The phone's subnet at its real size. A list saved for the /24 is kept
+  /// until one exists for that size, and very large networks start at /24.
+  String _ownSubnet(String ip) {
+    final narrow = prefixOf(ip);
+    final bits = _prefix;
+    if (bits == null || !subnetSizes.contains(bits)) return narrow;
+    final real = parseSubnet(ip, bits)!;
+    final saved = _inventory!.subnets;
+    return !saved.containsKey(real) && saved.containsKey(narrow)
+        ? narrow
+        : real;
   }
 
   void _checkTwin(Wifi? wifi) => setState(() {
@@ -236,6 +293,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     _opened.clear();
     _routeChanges = [];
     _status = '';
+    _summary = [];
+    _ignored = {};
+    _doubtful = {};
     _only = null;
     _searchField.clear();
   }
@@ -284,7 +344,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   Future<void> _pickKnown() async {
     FocusManager.instance.primaryFocus?.unfocus();
     final saved = _inventory!.subnets;
-    final own = _ip == null ? null : prefixOf(_ip!);
+    final own = _ip == null ? null : _ownSubnet(_ip!);
     final choices = <Choice<String>>[
       for (final subnet in {?own, ..._found, ...saved.keys})
         (
@@ -365,6 +425,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _progress = 0;
       _status = 'Looking for subnets...';
     });
+    _clock
+      ..reset()
+      ..start();
     final ip = await widget.findIp();
     if (!mounted) return;
     if (ip == null) {
@@ -422,6 +485,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _alerts.clear();
       _opened.clear();
       _routeChanges = [];
+      _summary = [];
       _status = 'Listening for announcements...';
     });
     await prepareAlerts();
@@ -446,13 +510,26 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final route = local ? await currentRoute() : null;
     final announced = local ? await discover() : <String, Set<String>>{};
     final wifi = local ? await widget.findWifi() : null;
+    // Before scanning, find what would answer for addresses nobody has.
+    final ignored = await interceptedPorts(
+      decoysOf(subnet),
+      inventory.network(key).portsToTry,
+    );
     if (!mounted) return;
     final started = DateTime.now();
+    final net = inventory.network(key);
+    _started = started;
+    _previous = net.baselined ? net.lastScan : null;
+    _clock
+      ..reset()
+      ..start();
     var done = 0;
     setState(() {
       _ip = ip;
       _announced = announced;
       _status = 'Scanning...';
+      _ignored = ignored;
+      _doubtful = inventory.ignorePorts(key, ignored);
       inventory.network(key).lastScan = started;
       // A suspicious access point is not learnt until the user accepts it.
       if (wifi != null) {
@@ -479,6 +556,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
             ip,
             _announced[ip],
             inventory.network(key).devices[ip]?.watched ?? const [],
+            ignored,
           ),
         ).listen(
           (host) => setState(() {
@@ -534,6 +612,39 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     );
   }
 
+  /// When the running scan began, and the full one before it.
+  DateTime? _started;
+  DateTime? _previous;
+
+  /// Roughly how long the running scan or search has left.
+  String? get _timeLeft {
+    if (!(_busy || _finding) || _progress < 0.05) return null;
+    final seconds =
+        (_clock.elapsed.inMilliseconds * (1 - _progress) / _progress / 1000)
+            .ceil();
+    return seconds < 90
+        ? 'About $seconds s left'
+        : 'About ${(seconds / 60).round()} min left';
+  }
+
+  /// What differs from the full scan before. Gateway and DNS have their own
+  /// warning.
+  List<String> _changesIn(Network net, {required bool complete}) {
+    final since = _started;
+    final previous = _previous;
+    if (since == null || previous == null) return [];
+    return [
+      for (final e in net.events)
+        if (!e.at.isBefore(since) &&
+            !e.text.startsWith('Gateway') &&
+            !e.text.startsWith('DNS'))
+          e.text,
+      if (complete)
+        for (final d in net.sorted)
+          if (d.lastSeen == previous) '${d.label ?? d.ip} did not answer',
+    ];
+  }
+
   Future<void> _finish(String status, {bool complete = false}) async {
     _scan?.cancel();
     _scan = null;
@@ -547,6 +658,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     setState(() {
       _busy = false;
       if (complete) {
+        _inventory!.dropPhantoms(_key, _doubtful, _started!);
+        for (final move in _inventory!.relocate(_key, _started!)) {
+          _alerts.remove(move.from);
+          _alerts.remove(move.to);
+        }
+      }
+      _summary = _changesIn(net, complete: complete);
+      if (complete) {
         net.baselined = true;
         net.addScore(DateTime.now(), securityScore(net));
       }
@@ -554,6 +673,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           ? 'First scan saved. Mark the devices you know as trusted.'
           : status;
     });
+    if (complete) {
+      await updateWidget(
+        net.countAt(Risk.high),
+        net.countAt(Risk.medium),
+        widgetLine(_key, _started!),
+      );
+    }
     final found = [
       if (_alerts.isNotEmpty) '${_alerts.length} new device(s)',
       if (_opened.isNotEmpty) 'new ports on ${_opened.length} device(s)',
@@ -602,6 +728,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
               onAccept: (port, accepted) => _accept(key, d, port, accepted),
               // One scan at a time.
               onDeepScan: _busy || _finding ? null : () => _deepScan(key, ip),
+              onType: () => _chooseType(d),
             );
           },
         ),
@@ -616,6 +743,23 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     );
     if (label == null || !mounted) return;
     setState(() => d.label = label.trim().isEmpty ? null : label.trim());
+    await _save();
+  }
+
+  Future<void> _chooseType(Device d) async {
+    final kind = await pickFrom<String>(
+      context,
+      title: 'Device type',
+      choices: [
+        (value: '', title: 'Guess automatically', subtitle: null),
+        for (final type in DeviceType.values)
+          if (type != DeviceType.unknown)
+            (value: type.name, title: type.label, subtitle: null),
+      ],
+      selected: d.kind ?? '',
+    );
+    if (kind == null || !mounted) return;
+    setState(() => d.kind = kind.isEmpty ? null : kind);
     await _save();
   }
 
@@ -769,7 +913,29 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     ], _sort);
     final page = switch (_tab) {
       _Tab.scan => <Widget>[
-        if (_alerts.isNotEmpty)
+        // Live while scanning; the summary takes their place afterwards.
+        if (_summary.isNotEmpty)
+          SuNotification(
+            status: _alerts.isNotEmpty || _opened.isNotEmpty
+                ? SuStatus.warning
+                : SuStatus.info,
+            title: 'Since the last scan',
+            message: [
+              ..._summary.take(8),
+              if (_summary.length > 8)
+                'and ${_summary.length - 8} more, under Tools',
+            ].join('\n'),
+          ),
+        if (_ignored.isNotEmpty)
+          SuNotification(
+            status: SuStatus.info,
+            title: 'Some ports cannot be checked here',
+            message:
+                'Something on the way, such as a firewall, answers on '
+                '${(_ignored.toList()..sort()).join(', ')} even where no '
+                'device can be. They are left out, on real devices too.',
+          ),
+        if (_summary.isEmpty && _alerts.isNotEmpty)
           SuNotification(
             status: SuStatus.warning,
             title: '${_alerts.length} new device(s)',
@@ -791,7 +957,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
             title: 'Gateway or DNS changed',
             message: _routeChanges.join('\n'),
           ),
-        if (_opened.isNotEmpty)
+        if (_summary.isEmpty && _opened.isNotEmpty)
           SuNotification(
             status: SuStatus.warning,
             title: 'New open ports',
@@ -908,6 +1074,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         ),
       ],
       _Tab.devices => <Widget>[
+        if (_timeLeft case final left? when _busy)
+          Text(left, style: SuType.caption(c)),
         if (_busy)
           SuButton(
             label: 'Stop scan',
@@ -954,14 +1122,17 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           ),
         ],
         for (final d in shown)
-          _DeviceTile(
+          GestureDetector(
             key: ValueKey('$_subnet ${d.ip}'),
-            device: d,
-            type: typeFor(d),
-            isSelf: d.ip == _ip,
-            isNew: d.flagged || _alerts.contains(d.ip),
-            seen: d.lastSeen == net!.lastScan,
-            onTap: () => _show(d.ip),
+            onLongPress: () => copyText(context, d.ip),
+            child: _DeviceTile(
+              device: d,
+              type: typeFor(d),
+              isSelf: d.ip == _ip,
+              isNew: d.flagged || _alerts.contains(d.ip),
+              seen: d.lastSeen == net!.lastScan,
+              onTap: () => _show(d.ip),
+            ),
           ),
       ],
       _Tab.subnets => <Widget>[
@@ -1085,7 +1256,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                   spacing: SuSpace.s2,
                   children: [
                     if (_status.isNotEmpty)
-                      Text(_status, style: SuType.subtle(c)),
+                      Text(
+                        [_status, ?_timeLeft].join(' '),
+                        style: SuType.subtle(c),
+                      ),
                     ButtonRow(
                       children: [
                         SuButton(
@@ -1357,7 +1531,6 @@ Map<Risk, Color> _riskColors(SuColors c) => {
 
 class _DeviceTile extends StatelessWidget {
   const _DeviceTile({
-    super.key,
     required this.device,
     required this.type,
     required this.isSelf,

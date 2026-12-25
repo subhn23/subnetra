@@ -20,6 +20,8 @@ class Device {
     this.flagged = false,
     this.accepted = const [],
     this.watched = const [],
+    this.missed = const [],
+    this.kind,
   });
 
   factory Device.fromJson(Map<String, dynamic> j) => Device(
@@ -40,6 +42,8 @@ class Device {
     flagged: j['flagged'] as bool? ?? false,
     accepted: (j['accepted'] as List? ?? []).cast<int>(),
     watched: (j['watched'] as List? ?? []).cast<int>(),
+    missed: (j['missed'] as List? ?? []).cast<int>(),
+    kind: j['kind'] as String?,
   );
 
   final String ip;
@@ -73,6 +77,12 @@ class Device {
   /// Ports a deep scan found, which normal scans then check on this device too.
   List<int> watched;
 
+  /// Ports the last scan did not find, still listed until one more misses them.
+  List<int> missed;
+
+  /// The device type the user chose, if the guess was wrong.
+  String? kind;
+
   /// Open ports that still count as risk.
   List<int> get riskPorts => [
     for (final port in openPorts)
@@ -96,6 +106,8 @@ class Device {
     'flagged': flagged,
     'accepted': accepted,
     'watched': watched,
+    'missed': missed,
+    'kind': kind,
   };
 }
 
@@ -157,6 +169,14 @@ class Network {
   bool baselined;
   DateTime? lastScan;
   final Map<String, Device> devices;
+
+  int countAt(Risk risk) => devices.values.where((d) => d.risk == risk).length;
+
+  /// The ports a scan of this network connects to.
+  Set<int> get portsToTry => {
+    ...ports.keys,
+    for (final d in devices.values) ...d.watched,
+  };
 
   /// Devices in address order.
   List<Device> get sorted =>
@@ -394,20 +414,36 @@ class Inventory {
     final who = known.label ?? host.ip;
     if (alert) net.log(at, '$who answers with a new name');
     if (opened.isNotEmpty) net.log(at, '$who opened ${opened.join(', ')}');
+    // One miss can be a slow reply, so a port closes only on the second. That
+    // also stops it being reported as new when it answers again.
+    final kept = net.baselined && !renamed
+        ? [
+            for (final p in known.openPorts)
+              if (!host.openPorts.contains(p) && !known.missed.contains(p)) p,
+          ]
+        : <int>[];
+    final open = kept.isEmpty
+        ? host.openPorts
+        : ([...host.openPorts, ...kept]..sort());
     final closed = net.baselined
-        ? known.openPorts.where((p) => !host.openPorts.contains(p)).toList()
+        ? known.openPorts.where((p) => !open.contains(p)).toList()
         : <int>[];
     if (closed.isNotEmpty) net.log(at, '$who closed ${closed.join(', ')}');
     // It may be a different device now, so nothing stays accepted.
-    if (renamed) known.accepted = [];
+    if (renamed) {
+      known
+        ..accepted = []
+        ..kind = null;
+    }
     known
       ..name = host.name ?? known.name
-      ..openPorts = host.openPorts
-      ..banners = host.banners
+      ..openPorts = open
+      ..missed = kept
+      ..banners = {for (final p in kept) p: ?known.banners[p], ...host.banners}
       ..findings = host.findings
       ..services = host.services
       // Unreviewed ports stay flagged for as long as they stay open.
-      ..newPorts = host.openPorts
+      ..newPorts = open
           .where((p) => opened.contains(p) || known.newPorts.contains(p))
           .toList()
       ..lastSeen = at;
@@ -432,6 +468,53 @@ class Inventory {
       ..gateway = gateway
       ..dns = dns;
     return changes;
+  }
+
+  /// After a full scan: a device that got a new address keeps what the user
+  /// said about it. It is matched by hostname, only when the old address has
+  /// gone quiet, the name is not shared and no port is open that was not before.
+  List<({String from, String to, String name})> relocate(
+    String key,
+    DateTime scan,
+  ) {
+    final net = network(key);
+    final moved = <({String from, String to, String name})>[];
+    if (!net.baselined) return moved;
+    final fresh = [
+      for (final d in net.devices.values)
+        if (d.firstSeen == scan && d.name != null) d,
+    ];
+    for (final d in fresh) {
+      final same = [
+        for (final other in net.devices.values)
+          if (other.name == d.name && other.ip != d.ip) other,
+      ];
+      if (same.length != 1) continue;
+      final old = same.single;
+      if (old.lastSeen == scan ||
+          d.openPorts.any((p) => !old.openPorts.contains(p))) {
+        continue;
+      }
+      net.devices.remove(old.ip);
+      net.devices[d.ip] = Device.fromJson({
+        ...d.toJson(),
+        'firstSeen': old.firstSeen.toIso8601String(),
+        'label': old.label,
+        'trusted': old.trusted,
+        'flagged': old.flagged,
+        'kind': old.kind,
+        'watched': old.watched,
+        'accepted': old.accepted.where(d.openPorts.contains).toList(),
+        'newPorts': old.newPorts.where(d.openPorts.contains).toList(),
+      });
+      net.events.removeWhere(
+        (e) => e.at == scan && e.text == 'New device ${d.ip}',
+      );
+      final name = old.label ?? d.name!;
+      net.log(scan, '$name moved from ${old.ip} to ${d.ip}');
+      moved.add((from: old.ip, to: d.ip, name: name));
+    }
+    return moved;
   }
 
   void accept(String key, Device d, int port, bool accepted, DateTime at) {
@@ -472,6 +555,50 @@ class Inventory {
           .log(at, '${d.label ?? d.ip}: deep scan found ${added.join(', ')}');
     }
     return added;
+  }
+
+  /// Removes ports the network answers itself from what was saved. Returns
+  /// the addresses that had nothing else, which may never have existed.
+  Set<String> ignorePorts(String key, Set<int> ignored) {
+    final emptied = <String>{};
+    if (ignored.isEmpty) return emptied;
+    List<int> kept(List<int> list) => [
+      for (final p in list)
+        if (!ignored.contains(p)) p,
+    ];
+    for (final d in network(key).devices.values) {
+      // Includes ones an earlier, stopped scan already emptied.
+      if (d.openPorts.isEmpty) emptied.add(d.ip);
+      if (!d.openPorts.any(ignored.contains)) continue;
+      d
+        ..openPorts = kept(d.openPorts)
+        ..newPorts = kept(d.newPorts)
+        ..missed = kept(d.missed)
+        ..watched = kept(d.watched)
+        ..banners = {
+          for (final e in d.banners.entries)
+            if (!ignored.contains(e.key)) e.key: e.value,
+        };
+      if (d.openPorts.isEmpty) emptied.add(d.ip);
+    }
+    return emptied;
+  }
+
+  /// After a full scan: forgets the [doubtful] addresses that did not answer
+  /// and that the user never said anything about.
+  void dropPhantoms(String key, Set<String> doubtful, DateTime scan) {
+    final net = network(key);
+    net.devices.removeWhere(
+      (ip, d) =>
+          doubtful.contains(ip) &&
+          d.lastSeen != scan &&
+          !d.trusted &&
+          d.label == null &&
+          d.kind == null &&
+          d.name == null &&
+          d.accepted.isEmpty &&
+          d.services.isEmpty,
+    );
   }
 
   void forget(String subnet, String ip) => network(subnet).devices.remove(ip);

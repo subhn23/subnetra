@@ -107,6 +107,8 @@ void main() {
     final device = again.network(net).devices[ip]!;
     expect(device.label, 'Hall camera');
     expect(device.newPorts, [23]);
+    // Closed once a second scan misses it too.
+    again.record(net, Host(ip, [80]), now);
     again.record(net, Host(ip, [80]), now);
     expect(again.network(net).devices[ip]!.newPorts, isEmpty);
   });

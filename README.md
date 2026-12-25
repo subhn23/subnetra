@@ -32,7 +32,15 @@ All data shown is made up.
   location allowed, a Wi-Fi scanned before is recognised
 - Alerts, in the app and as a notification, for devices not seen before and
   for ports newly opened on known ones
-- Your own label for each device
+- Your own label for each device, and your own choice of type if the guess is
+  wrong
+- Opens a device's web admin page. Hold an address to copy it
+- A summary of what changed since the last scan, and the time a scan has left
+- Home screen widget with the High and Medium counts of the last scan
+- Optional app lock with fingerprint or screen lock
+- Starts at your network's real subnet size
+- Leaves out ports a firewall answers for every address, which would otherwise
+  list devices that are not there
 - Accept an expected port on a device, so it stops counting as risk, and review all
   accepted ports under Tools
 - Guesses each device's type, such as router, printer or camera
@@ -53,7 +61,7 @@ All data shown is made up.
 - Optional CVE lookup for a detected product version
 - MITRE ATT&CK technique on each risky port
 - Security score, its trend, and a history of changes per network
-- Shares a text or CSV report
+- Shares a text or CSV report, or saves it as a PDF
 - DNS tampering check using names with fixed, published addresses
 - DNS monitor: a local VPN that lists the server names this phone looks up
 

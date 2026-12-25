@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'subnet.dart';
+
 enum Risk { info, medium, high }
 
 class PortInfo {
@@ -249,6 +251,35 @@ Stream<({double progress, List<int> open, bool answered})> deepScan(
   }
 }
 
+/// Ports that accept a connection at addresses no device can have, so
+/// something on the way, such as a firewall, is answering for them.
+Future<Set<int>> interceptedPorts(
+  List<String> decoys,
+  Iterable<int> targets, {
+  Future<bool> Function(String ip, int port)? open,
+}) async {
+  final connects =
+      open ??
+      (ip, port) async =>
+          await _probe(ip, port, const Duration(milliseconds: 800)) ==
+          _State.open;
+  final list = targets.toList();
+  final found = <int>{};
+  for (var i = 0; i < list.length; i += 64) {
+    await Future.wait([
+      for (final port in list.skip(i).take(64))
+        () async {
+          // All of them, so one odd address cannot hide a port.
+          final answers = await Future.wait([
+            for (final ip in decoys) connects(ip, port),
+          ]);
+          if (answers.every((a) => a)) found.add(port);
+        }(),
+    ]);
+  }
+  return found;
+}
+
 class Host {
   Host(this.ip, this.openPorts, {this.name});
   final String ip;
@@ -359,7 +390,15 @@ final gatewayCandidates = <String>[
 ];
 
 /// Checks one possible gateway by ping and the ports routers tend to have.
-Future<Host?> probeGateway(String ip) => scanHost(ip, portList: [53, 80, 443]);
+Future<Host?> probeGateway(String ip) async {
+  const tried = [53, 80, 443];
+  final host = await scanHost(ip, portList: tried);
+  if (host == null) return null;
+  // A firewall can make every gateway seem to answer.
+  final ignored = await interceptedPorts(decoysOf(prefixOf(ip)), tried);
+  if (ignored.isEmpty) return host;
+  return scanHost(ip, portList: tried.where((p) => !ignored.contains(p)));
+}
 
 /// Scans [ips] a few at a time. Emits one event per address, null if silent.
 Stream<Host?> scanNetwork(

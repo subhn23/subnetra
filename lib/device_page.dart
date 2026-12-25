@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter/widgets.dart';
 import 'package:sutra_ui/sutra_ui.dart';
 
@@ -7,11 +8,39 @@ import 'attack.dart';
 import 'button_row.dart';
 import 'cve.dart';
 import 'device_type.dart';
+import 'extras_channel.dart';
 import 'inventory.dart';
 import 'probes.dart';
 import 'scanner.dart';
+import 'subnet.dart';
 
 String portName(int port) => '$port ${portInfo(port)?.service ?? 'unknown'}';
+
+/// The web page to open for a device, preferring an encrypted one. Null if no
+/// web port is open.
+String? adminUrl(Device d) {
+  const web = {
+    443: 'https',
+    8443: 'https',
+    10000: 'https',
+    80: 'http',
+    8080: 'http',
+    8000: 'http',
+    8081: 'http',
+    8888: 'http',
+    5000: 'http',
+  };
+  for (final MapEntry(key: port, value: scheme) in web.entries) {
+    if (d.openPorts.contains(port)) return '$scheme://${d.ip}:$port/';
+  }
+  return null;
+}
+
+/// Puts [text] on the clipboard and says so.
+void copyText(BuildContext context, String text) {
+  Clipboard.setData(ClipboardData(text: text));
+  showSuToast(context, 'Copied $text');
+}
 
 String _when(DateTime t) => t.toString().substring(0, 16);
 
@@ -29,6 +58,7 @@ class DevicePage extends StatelessWidget {
     required this.onReview,
     required this.onAccept,
     required this.onDeepScan,
+    required this.onType,
   });
 
   final Device device;
@@ -41,6 +71,7 @@ class DevicePage extends StatelessWidget {
   final VoidCallback onReview;
   final void Function(int port, bool accepted) onAccept;
   final VoidCallback? onDeepScan;
+  final VoidCallback onType;
 
   /// What can be done about one open port.
   Widget _actions(BuildContext context, int port) {
@@ -111,10 +142,23 @@ class DevicePage extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (d.label != null) Text(d.ip, style: SuType.code(c)),
-                  if (d.name != null) Text(d.name!, style: SuType.code(c)),
+                  // Hold either one to copy it.
+                  for (final text in [d.ip, ?d.name])
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onLongPress: () => copyText(context, text),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Text(text, style: SuType.code(c)),
+                      ),
+                    ),
                   if (type != DeviceType.unknown)
-                    Text('Looks like: ${type.label}', style: SuType.body(c)),
+                    Text(
+                      d.kind == null
+                          ? 'Looks like: ${type.label}'
+                          : 'Type: ${type.label}',
+                      style: SuType.body(c),
+                    ),
                   Text(
                     'First seen ${_when(d.firstSeen)}\nLast seen ${_when(d.lastSeen)}',
                     style: SuType.subtle(c),
@@ -169,11 +213,30 @@ class DevicePage extends StatelessWidget {
                       ),
                     ),
                   const SizedBox(height: SuSpace.s3),
-                  SuButton(
-                    label: 'Deep scan',
-                    kind: SuButtonKind.tertiary,
-                    icon: LucideIcons.scanSearch,
-                    onPressed: onDeepScan,
+                  ButtonRow(
+                    children: [
+                      if (adminUrl(d) case final url?)
+                        SuButton(
+                          label: 'Admin page',
+                          kind: SuButtonKind.tertiary,
+                          icon: LucideIcons.externalLink,
+                          onPressed: () async {
+                            if (!await openWeb(url) && context.mounted) {
+                              showSuToast(
+                                context,
+                                'No browser could open $url',
+                                status: SuStatus.error,
+                              );
+                            }
+                          },
+                        ),
+                      SuButton(
+                        label: 'Deep scan',
+                        kind: SuButtonKind.tertiary,
+                        icon: LucideIcons.scanSearch,
+                        onPressed: onDeepScan,
+                      ),
+                    ],
                   ),
                   if (d.newPorts.isNotEmpty)
                     SuButton(
@@ -195,15 +258,21 @@ class DevicePage extends StatelessWidget {
                         icon: LucideIcons.pencil,
                         onPressed: onRename,
                       ),
-                      if (onForget != null)
-                        SuButton(
-                          label: 'Forget device',
-                          kind: SuButtonKind.ghost,
-                          icon: LucideIcons.trash2,
-                          onPressed: onForget,
-                        ),
+                      SuButton(
+                        label: 'Change type',
+                        kind: SuButtonKind.ghost,
+                        icon: LucideIcons.shapes,
+                        onPressed: onType,
+                      ),
                     ],
                   ),
+                  if (onForget != null)
+                    SuButton(
+                      label: 'Forget device',
+                      kind: SuButtonKind.ghost,
+                      icon: LucideIcons.trash2,
+                      onPressed: onForget,
+                    ),
                 ],
               ),
             ),
@@ -231,28 +300,43 @@ class _DeepScanDialogState extends State<DeepScanDialog> {
   double _progress = 0;
   int _count = 0;
 
-  void _start() {
+  bool _starting = false;
+
+  Future<void> _start() async {
+    setState(() => _starting = true);
+    // Leave out what would answer even with no device there.
+    final ignored = await interceptedPorts(
+      decoysOf(prefixOf(widget.ip)),
+      deepTargets,
+    );
+    if (!mounted) return;
     var last = (open: <int>[], answered: false);
     setState(() {
-      _scan = deepScan(widget.ip).listen(
-        (step) {
-          last = (open: step.open, answered: step.answered);
-          setState(() {
-            _progress = step.progress;
-            _count = step.open.length;
-          });
-        },
-        onDone: () async {
-          final seen = await inspect(widget.ip, last.open);
-          // Cancelled meanwhile.
-          if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
-          Navigator.of(context).pop<DeepResult>((
-            open: last.open,
-            seen: seen,
-            answered: last.answered,
-          ));
-        },
-      );
+      _scan =
+          deepScan(
+            widget.ip,
+            targets: [...deepTargets.where((p) => !ignored.contains(p))],
+          ).listen(
+            (step) {
+              last = (open: step.open, answered: step.answered);
+              setState(() {
+                _progress = step.progress;
+                _count = step.open.length;
+              });
+            },
+            onDone: () async {
+              final seen = await inspect(widget.ip, last.open);
+              // Cancelled meanwhile.
+              if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) {
+                return;
+              }
+              Navigator.of(context).pop<DeepResult>((
+                open: last.open,
+                seen: seen,
+                answered: last.answered,
+              ));
+            },
+          );
     });
   }
 
@@ -271,9 +355,12 @@ class _DeepScanDialogState extends State<DeepScanDialog> {
         kind: SuButtonKind.secondary,
         onPressed: () => Navigator.of(context).pop(),
       ),
-      if (_scan == null) SuButton(label: 'Start', onPressed: _start),
+      if (_scan == null)
+        SuButton(label: 'Start', onPressed: _starting ? null : _start),
     ],
-    child: _scan == null
+    child: _starting && _scan == null
+        ? const SuProgressBar(label: 'Preparing...')
+        : _scan == null
         ? Text(
             'Checks ${deepTargets.length} ports on this address, on the network '
             'you are on now. Scan only devices you own or may test.',

@@ -4,6 +4,7 @@ import 'package:sutra_ui/sutra_ui.dart';
 import 'attack.dart';
 import 'device_page.dart';
 import 'dns_check.dart';
+import 'extras_channel.dart';
 import 'inventory.dart';
 import 'port_audit_page.dart';
 import 'report.dart';
@@ -95,6 +96,7 @@ class ToolsPage extends StatelessWidget {
           subtitle: 'Which server names your apps look up',
           onTap: () => _open(context, const TrafficPage()),
         ),
+        const _LockSwitch(),
         if (saved) ...[
           SuListTile(
             title: 'Score and history',
@@ -121,6 +123,23 @@ class ToolsPage extends StatelessWidget {
             ),
           ),
           SuListTile(
+            title: 'Save as PDF',
+            subtitle: 'The same report, to keep or print',
+            onTap: () async {
+              final saved = await savePdf(
+                'subnetra-report.pdf',
+                textReport(net, title, DateTime.now()),
+              );
+              if (saved != null && context.mounted) {
+                showSuToast(
+                  context,
+                  saved ? 'PDF saved.' : 'Could not save the PDF.',
+                  status: saved ? SuStatus.success : SuStatus.error,
+                );
+              }
+            },
+          ),
+          SuListTile(
             title: 'Share as CSV',
             subtitle: 'One row per device, for a spreadsheet',
             onTap: () => share('subnetra.csv', csvReport(net)),
@@ -137,6 +156,49 @@ class ToolsPage extends StatelessWidget {
       ],
     );
   }
+}
+
+/// The optional app lock. Changing it needs an unlock, both ways.
+class _LockSwitch extends StatefulWidget {
+  const _LockSwitch();
+
+  @override
+  State<_LockSwitch> createState() => _LockSwitchState();
+}
+
+class _LockSwitchState extends State<_LockSwitch> {
+  bool _on = false;
+
+  @override
+  void initState() {
+    super.initState();
+    lockEnabled().then((on) {
+      if (mounted) setState(() => _on = on);
+    });
+  }
+
+  Future<void> _change(bool on) async {
+    if (!await lockAvailable()) {
+      if (mounted) {
+        showSuToast(
+          context,
+          'Set a screen lock on the phone first.',
+          status: SuStatus.warning,
+        );
+      }
+      return;
+    }
+    if (!await unlock()) return;
+    await setLock(on);
+    if (mounted) setState(() => _on = on);
+  }
+
+  @override
+  Widget build(BuildContext context) => SuSwitchTile(
+    label: 'Lock app with fingerprint or screen lock',
+    value: _on,
+    onChanged: _change,
+  );
 }
 
 /// Every accepted port of a network, to look over now and then.

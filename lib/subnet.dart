@@ -62,6 +62,14 @@ List<String> hostsOf(String subnet) {
   ];
 }
 
+/// The first and last addresses of the /24 or larger range holding [subnet].
+/// No device can have either.
+List<String> decoysOf(String subnet) {
+  final bits = bitsOf(subnet) < 24 ? bitsOf(subnet) : 24;
+  final base = _baseOf(subnet) - _baseOf(subnet) % _span(bits);
+  return [_toAddress(base), _toAddress(base + _span(bits) - 1)];
+}
+
 bool inSubnet(String ip, String subnet) {
   final offset = _toNumber(ip) - _baseOf(subnet);
   return offset >= 0 && offset < _span(bitsOf(subnet));

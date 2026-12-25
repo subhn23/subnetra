@@ -1,4 +1,5 @@
 import 'discovery.dart';
+import 'extras_channel.dart';
 import 'inventory.dart';
 import 'netinfo.dart';
 import 'probes.dart';
@@ -6,13 +7,24 @@ import 'report.dart';
 import 'scanner.dart';
 import 'subnet.dart';
 
+/// Which network the widget's numbers are for, and when.
+String widgetLine(String key, DateTime at) {
+  final (name, subnet) = splitKey(key);
+  return '${name.isEmpty ? cidrOf(subnet) : name} · '
+      '${at.toString().substring(5, 16)}';
+}
+
 /// Port scan, then a closer look at whatever answered.
 Future<Host?> probeDevice(
   String ip,
   Set<String>? announced, [
   List<int> watched = const [],
+  Set<int> ignored = const {},
 ]) async {
-  var host = await scanHost(ip, portList: {...ports.keys, ...watched});
+  var host = await scanHost(
+    ip,
+    portList: {...ports.keys, ...watched}.difference(ignored),
+  );
   // A device can ignore every probe and still announce itself.
   if (host == null && announced != null) host = Host(ip, []);
   if (host == null) return null;
@@ -71,6 +83,8 @@ Future<({String title, String text})?> autoScan(
   Future<Route?> Function() findRoute = currentRoute,
   Future<String?> Function(String) print = routerPrint,
   Stream<Host?> Function(String subnet)? scan,
+  Future<void> Function(int high, int medium, String about) widget =
+      updateWidget,
 }) async {
   final ip = await findIp();
   final route = ip == null ? null : await findRoute();
@@ -80,9 +94,15 @@ Future<({String title, String text})?> autoScan(
   final subnet = splitKey(key).$2;
 
   final Stream<Host?> hosts;
+  var doubtful = <String>{};
   if (scan != null) {
     hosts = scan(subnet);
   } else {
+    final ignored = await interceptedPorts(
+      decoysOf(subnet),
+      inventory.network(key).portsToTry,
+    );
+    doubtful = inventory.ignorePorts(key, ignored);
     final announced = await discover();
     hosts = scanNetwork(
       hostsOf(subnet),
@@ -90,6 +110,7 @@ Future<({String title, String text})?> autoScan(
         ip,
         announced[ip],
         inventory.network(key).devices[ip]?.watched ?? const [],
+        ignored,
       ),
     );
   }
@@ -106,7 +127,16 @@ Future<({String title, String text})?> autoScan(
       found.add('$name opened ${change.opened.join(', ')}');
     }
   }
+  inventory.dropPhantoms(key, doubtful, started);
+  for (final move in inventory.relocate(key, started)) {
+    found.remove('New device ${move.to}');
+  }
   net.addScore(started, securityScore(net));
+  await widget(
+    net.countAt(Risk.high),
+    net.countAt(Risk.medium),
+    widgetLine(key, started),
+  );
   await inventory.save();
   if (found.isEmpty) return null;
   return (

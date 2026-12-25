@@ -33,6 +33,7 @@ void main() {
     findIp: () async => '$subnet.4',
     findRoute: () async => (gateway: '$subnet.1', dns: [dns]),
     print: (_) async => router,
+    widget: (_, _, _) async {},
     scan: (_) {
       onScan?.call();
       return Stream.fromIterable([

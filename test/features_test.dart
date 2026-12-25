@@ -32,6 +32,8 @@ void main() {
       ..baselined = true
       ..lastScan = later;
     inventory.record(net, Host('$net.5', [23], name: '=HYPERLINK("x")'), later);
+    // A second miss, which is what closes port 80.
+    inventory.record(net, Host('$net.5', [23], name: '=HYPERLINK("x")'), later);
     inventory.record(net, Host('$net.9', []), later);
     network.addScore(later, securityScore(network));
     await inventory.save();

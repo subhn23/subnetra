@@ -1,6 +1,13 @@
 package dev.subnetra.subnetra
 
 import android.Manifest
+import android.app.KeyguardManager
+import android.content.ActivityNotFoundException
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.net.Uri
+import android.os.CancellationSignal
+import java.io.IOException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.VpnService
@@ -55,9 +62,119 @@ class MainActivity : FlutterActivity() {
                     "route" -> result.success(Native.route(this))
                     "wifi" -> wifi(result)
                     "current" -> result.success(current())
+                    "prefix" -> result.success(Native.prefix(this))
                     else -> result.notImplemented()
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "subnetra/extras")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "open" -> result.success(open(call.arguments as String))
+                    "pdf" -> savePdf(call.argument("name")!!, call.argument("text")!!, result)
+                    "lockEnabled" -> result.success(Extras.locked(this) && Extras.secure(this))
+                    "lockAvailable" -> result.success(Extras.secure(this))
+                    "setLock" -> {
+                        Extras.setLocked(this, call.arguments as Boolean)
+                        hideFromRecents()
+                        result.success(null)
+                    }
+                    "unlock" -> unlock(result)
+                    "widget" -> {
+                        Extras.widget(
+                            this, call.argument("high")!!, call.argument("medium")!!,
+                            call.argument("about")!!
+                        )
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        hideFromRecents()
+    }
+
+    /** A locked app should not show its lists in the recent apps either. */
+    private fun hideFromRecents() {
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!Extras.locked(this))
+    }
+
+    /** Only web addresses are opened, in the browser. */
+    private fun open(url: String): Boolean {
+        val uri = Uri.parse(url)
+        if (uri.scheme != "http" && uri.scheme != "https") return false
+        return try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri))
+            true
+        } catch (e: ActivityNotFoundException) {
+            false
+        }
+    }
+
+    private var pdfResult: MethodChannel.Result? = null
+    private var pdfText = ""
+
+    /** The user picks where the report goes. */
+    private fun savePdf(name: String, text: String, result: MethodChannel.Result) {
+        if (pdfResult != null) return result.success(false)
+        pdfResult = result
+        pdfText = text
+        val create = Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("application/pdf")
+            .putExtra(Intent.EXTRA_TITLE, name)
+        try {
+            startActivityForResult(create, 4)
+        } catch (e: ActivityNotFoundException) {
+            finishPdf(false)
+        }
+    }
+
+    private fun finishPdf(saved: Boolean?) {
+        pdfResult?.success(saved)
+        pdfResult = null
+        pdfText = ""
+    }
+
+    private var unlockResult: MethodChannel.Result? = null
+
+    /** Fingerprint, face or the phone's own screen lock. */
+    private fun unlock(result: MethodChannel.Result) {
+        // With no screen lock left there is nothing to ask for.
+        if (!Extras.secure(this)) return result.success(true)
+        if (unlockResult != null) return result.success(false)
+        unlockResult = result
+        if (Build.VERSION.SDK_INT >= 29) {
+            val builder = BiometricPrompt.Builder(this).setTitle("Unlock Subnetra")
+            if (Build.VERSION.SDK_INT >= 30) {
+                builder.setAllowedAuthenticators(
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                        BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                builder.setDeviceCredentialAllowed(true)
+            }
+            builder.build().authenticate(
+                CancellationSignal(), mainExecutor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(
+                        r: BiometricPrompt.AuthenticationResult?
+                    ) = finishUnlock(true)
+
+                    override fun onAuthenticationError(code: Int, message: CharSequence?) =
+                        finishUnlock(false)
+                }
+            )
+        } else {
+            val manager = getSystemService(KeyguardManager::class.java)
+            @Suppress("DEPRECATION")
+            val ask = manager.createConfirmDeviceCredentialIntent("Unlock Subnetra", null)
+            if (ask == null) finishUnlock(true) else startActivityForResult(ask, 5)
+        }
+    }
+
+    private fun finishUnlock(ok: Boolean) {
+        unlockResult?.success(ok)
+        unlockResult = null
     }
 
     private var wifiResult: MethodChannel.Result? = null
@@ -98,6 +215,18 @@ class MainActivity : FlutterActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 5) return finishUnlock(resultCode == RESULT_OK)
+        if (requestCode == 4) {
+            val uri = data?.data
+            // Null means the user backed out.
+            if (resultCode != RESULT_OK || uri == null) return finishPdf(null)
+            val saved = try {
+                contentResolver.openOutputStream(uri)?.use { Extras.writePdf(pdfText, it) } != null
+            } catch (e: IOException) {
+                false
+            }
+            return finishPdf(saved)
+        }
         if (requestCode != 3) return
         vpnResult?.success(
             if (resultCode == RESULT_OK) launchMonitor() else "Permission refused."
