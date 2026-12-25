@@ -1,4 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
+
+import 'linux_net.dart';
 
 const _channel = MethodChannel('subnetra/network');
 
@@ -14,7 +18,8 @@ Future<Route?> currentRoute() async {
       dns: (map['dns'] as List).cast<String>()..sort(),
     );
   } on MissingPluginException {
-    return null;
+    // Not Android: Linux reads its own routing table.
+    return Platform.isLinux ? linuxRoute() : null;
   }
 }
 

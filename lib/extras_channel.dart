@@ -1,4 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
+
+import 'linux_net.dart';
+import 'scanner.dart' show localIp;
 
 const _channel = MethodChannel('subnetra/extras');
 const _network = MethodChannel('subnetra/network');
@@ -17,7 +22,9 @@ Future<int?> currentPrefix() async {
   try {
     return await _network.invokeMethod<int>('prefix');
   } on MissingPluginException {
-    return null;
+    if (!Platform.isLinux) return null;
+    final ip = await localIp();
+    return ip == null ? null : linuxPrefix(ip);
   }
 }
 

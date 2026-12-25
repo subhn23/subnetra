@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'linux_net.dart';
 import 'subnet.dart';
 
 enum Risk { info, medium, high }
@@ -313,8 +314,19 @@ Future<String?> localIp() async {
   final interfaces = await NetworkInterface.list(
     type: InternetAddressType.IPv4,
   );
+  final linux = Platform.isLinux;
+  // On Linux, try the card the default route uses first.
+  final preferred = linux ? await defaultInterface() : null;
+  if (preferred != null) {
+    interfaces.sort(
+      (a, b) => (b.name == preferred ? 1 : 0) - (a.name == preferred ? 1 : 0),
+    );
+  }
   for (final i in interfaces) {
-    if (!i.name.startsWith('wlan') && !i.name.startsWith('eth')) continue;
+    final lan = linux
+        ? isLanInterface(i.name)
+        : i.name.startsWith('wlan') || i.name.startsWith('eth');
+    if (!lan) continue;
     for (final a in i.addresses) {
       if (isPrivateIPv4(a.address)) return a.address;
     }
