@@ -1,6 +1,7 @@
 import 'discovery.dart';
 import 'extras_channel.dart';
 import 'inventory.dart';
+import 'linux_net.dart';
 import 'netinfo.dart';
 import 'probes.dart';
 import 'report.dart';
@@ -32,7 +33,7 @@ Future<Host?> probeDevice(
   return host
     ..banners = seen.banners
     ..findings = seen.findings
-    ..services = ([...?announced]..sort());
+    ..services = ({...?announced, ...await linuxIdentity(ip)}.toList()..sort());
 }
 
 /// The router's open ports, banners and certificates, as one line of text.

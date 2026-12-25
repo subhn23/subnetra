@@ -58,5 +58,15 @@ DeviceType typeOf(Device d, {bool isSelf = false, bool isGateway = false}) {
   }
   if (says(['_airplay.'])) return DeviceType.tv;
   if (says(['_raop.'])) return DeviceType.speaker;
+  // Last resort: a maker that sells one kind of device. Only present when the
+  // device named its maker or model, or the PC could read its MAC address.
+  if (says(['hikvision', 'dahua', 'reolink', 'axis communications'])) {
+    return DeviceType.camera;
+  }
+  if (says(['brother industries', 'lexmark', 'kyocera', 'epson', 'xerox'])) {
+    return DeviceType.printer;
+  }
+  if (says(['synology', 'qnap', 'western digital'])) return DeviceType.storage;
+  if (says(['sonos'])) return DeviceType.speaker;
   return DeviceType.unknown;
 }
