@@ -328,7 +328,9 @@ class _DnsPageState extends State<DnsPage> {
             final results = snapshot.data;
             if (snapshot.connectionState != ConnectionState.done ||
                 results == null) {
-              return const SuProgressBar(label: 'Looking up...');
+              return const ClipRect(
+                child: SuProgressBar(label: 'Looking up...'),
+              );
             }
             final bad = results.where((r) => !r.ok).length;
             return Column(

@@ -50,7 +50,9 @@ class _PortAuditPageState extends State<PortAuditPage> {
                 future: _result,
                 builder: (context, snapshot) {
                   if (snapshot.connectionState != ConnectionState.done) {
-                    return const SuProgressBar(label: 'Asking the router...');
+                    return const ClipRect(
+                      child: SuProgressBar(label: 'Asking the router...'),
+                    );
                   }
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,

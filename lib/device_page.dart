@@ -359,7 +359,7 @@ class _DeepScanDialogState extends State<DeepScanDialog> {
         SuButton(label: 'Start', onPressed: _starting ? null : _start),
     ],
     child: _starting && _scan == null
-        ? const SuProgressBar(label: 'Preparing...')
+        ? const ClipRect(child: SuProgressBar(label: 'Preparing...'))
         : _scan == null
         ? Text(
             'Checks ${deepTargets.length} ports on this address, on the network '
@@ -411,7 +411,7 @@ class _CveDialogState extends State<_CveDialog> {
                   return Text('Lookup failed: ${snapshot.error}');
                 }
                 final cves = snapshot.data;
-                if (cves == null) return const SuProgressBar();
+                if (cves == null) return const ClipRect(child: SuProgressBar());
                 return ConstrainedBox(
                   constraints: BoxConstraints(
                     maxHeight: MediaQuery.sizeOf(context).height * 0.4,
