@@ -451,6 +451,33 @@ void main() {
     expect(find.byIcon(LucideIcons.radar), findsOneWidget);
   });
 
+  testWidgets('pulling the device list asks for a new scan', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('subnetra');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final inventory = (await tester.runAsync(
+      () => Inventory.load(File('${dir.path}/devices.json')),
+    ))!;
+    inventory.record('192.168.7', Host('192.168.7.9', []), DateTime(2026));
+    String? ip = '192.168.7.4';
+    await tester.pumpWidget(
+      SubnetraApp(
+        load: () async => inventory,
+        findIp: () async => ip,
+        findWifi: () async => null,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Devices (1)'));
+    await tester.pumpAndSettle();
+    // Off Wi-Fi, so no real scan starts.
+    ip = null;
+    await tester.drag(find.text('192.168.7.9'), const Offset(0, 300));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Connect to Wi-Fi or Ethernet first.'), findsOneWidget);
+    await tester.pumpAndSettle(const Duration(seconds: 10));
+  });
+
   testWidgets('a risk count filters the device list', (tester) async {
     final dir = Directory.systemTemp.createTempSync('subnetra');
     addTearDown(() => dir.deleteSync(recursive: true));

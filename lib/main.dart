@@ -428,6 +428,26 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         );
   }
 
+  /// Scans again after a pull on the device list. It does not wait for the
+  /// scan, which has its own progress bar.
+  Future<void> _rescan() async {
+    if (_busy || _finding || _inventory == null) return;
+    // The reason a scan cannot start is shown on the Scan tab.
+    if (parseSubnet(_subnetField.text) == null) {
+      _go(_Tab.scan);
+    } else if (await widget.findIp() == null) {
+      if (mounted) {
+        showSuToast(
+          context,
+          'Connect to Wi-Fi or Ethernet first.',
+          status: SuStatus.error,
+        );
+      }
+      return;
+    }
+    if (mounted) unawaited(_start());
+  }
+
   Future<void> _checkWifi() async {
     setState(() => _wifi = []);
     final capabilities = await wifiCapabilities();
@@ -635,6 +655,16 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  Widget _list(List<Widget> children) => ListView(
+    // Each tab keeps its own scroll position.
+    key: PageStorageKey(_tab),
+    // A short list can still be pulled.
+    physics: const AlwaysScrollableScrollPhysics(),
+    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+    padding: const EdgeInsets.all(SuSpace.s4),
+    children: children,
+  );
+
   void _go(_Tab tab) {
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _tab = tab);
@@ -783,6 +813,16 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         ),
       ],
       _Tab.devices => <Widget>[
+        if (_busy)
+          SuButton(
+            label: 'Stop scan',
+            kind: SuButtonKind.tertiary,
+            icon: LucideIcons.square,
+            onPressed: _scan == null ? null : () => _finish('Scan stopped.'),
+          )
+        else
+          Text('Pull down to scan again.', style: SuType.caption(c)),
+        const SizedBox(height: SuSpace.s2),
         if (devices.isEmpty)
           SuEmptyState(
             title: _busy ? 'Scanning...' : 'No saved devices',
@@ -938,14 +978,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                         children: page,
                       ),
                     )
-                  : ListView(
-                      // Each tab keeps its own scroll position.
-                      key: PageStorageKey(_tab),
-                      keyboardDismissBehavior:
-                          ScrollViewKeyboardDismissBehavior.onDrag,
-                      padding: const EdgeInsets.all(SuSpace.s4),
-                      children: page,
-                    ),
+                  : _tab == _Tab.devices
+                  ? SuRefresh(onRefresh: _rescan, child: _list(page))
+                  : _list(page),
             ),
             if (_tab == _Tab.scan)
               Padding(
