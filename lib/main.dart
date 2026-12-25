@@ -59,7 +59,7 @@ class SubnetraApp extends StatelessWidget {
   );
 }
 
-enum _Tab { scan, devices, subnets }
+enum _Tab { scan, devices, subnets, tools }
 
 class ScanPage extends StatefulWidget {
   const ScanPage({
@@ -599,6 +599,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  void _go(_Tab tab) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _tab = tab);
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = SuTheme.of(context);
@@ -624,6 +629,34 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     ], _sort);
     final page = switch (_tab) {
       _Tab.scan => <Widget>[
+        if (_alerts.isNotEmpty)
+          SuNotification(
+            status: SuStatus.warning,
+            title: '${_alerts.length} new device(s)',
+            message: _alerts.join(', '),
+          ),
+        if (_twin case final twin?)
+          SuNotification(
+            status: twin.weaker ? SuStatus.error : SuStatus.warning,
+            title: twin.title,
+            message: twin.weaker
+                ? '${twin.message} (${evilTwinTechnique.id})'
+                : twin.message,
+            actionLabel: 'It is genuine',
+            onAction: _trustWifi,
+          ),
+        if (_routeChanges.isNotEmpty)
+          SuNotification(
+            status: SuStatus.warning,
+            title: 'Gateway or DNS changed',
+            message: _routeChanges.join('\n'),
+          ),
+        if (_opened.isNotEmpty)
+          SuNotification(
+            status: SuStatus.warning,
+            title: 'New open ports',
+            message: _openedLines(net!).join('\n'),
+          ),
         SuTextField(
           controller: _nameField,
           label: 'Network name',
@@ -669,69 +702,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           keyboardType: TextInputType.text,
           onChanged: _pick,
         ),
-        const SizedBox(height: SuSpace.s3),
-        ButtonRow(
-          children: [
-            SuButton(
-              label: _busy ? 'Stop' : 'Scan',
-              icon: _busy ? LucideIcons.square : LucideIcons.radar,
-              onPressed: _inventory == null || _finding
-                  ? null
-                  : !_busy
-                  ? _start
-                  : _scan == null
-                  ? null
-                  : () => _finish('Scan stopped.'),
-            ),
-            SuButton(
-              label: _finding ? 'Stop search' : 'Find subnets',
-              kind: SuButtonKind.tertiary,
-              icon: _finding ? LucideIcons.square : LucideIcons.search,
-              onPressed: _inventory == null || _busy
-                  ? null
-                  : !_finding
-                  ? _findSubnets
-                  : _find == null
-                  ? null
-                  : () => _endFind('Search stopped.'),
-            ),
-          ],
-        ),
         const SizedBox(height: SuSpace.s2),
-        ButtonRow(
-          children: [
-            SuButton(
-              label: 'Wi-Fi check',
-              kind: SuButtonKind.ghost,
-              icon: LucideIcons.wifi,
-              onPressed: _checkWifi,
-            ),
-            SuButton(
-              label: 'More tools',
-              kind: SuButtonKind.ghost,
-              icon: LucideIcons.wrench,
-              onPressed: () {
-                final shown = _subnet == null ? null : _viewKey;
-                Navigator.of(context).push<void>(
-                  PageRouteBuilder(
-                    pageBuilder: (_, _, _) => ValueListenableBuilder(
-                      valueListenable: _changes,
-                      builder: (_, _, _) => ToolsPage(
-                        network: shown == null
-                            ? null
-                            : _inventory?.network(shown),
-                        title: shown == null
-                            ? ''
-                            : '${splitKey(shown).$1} $_subnet.0/24'.trim(),
-                        onStopAccepting: (d, port) =>
-                            _accept(shown!, d, port, false),
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ],
+        SuButton(
+          label: 'Wi-Fi check',
+          kind: SuButtonKind.ghost,
+          icon: LucideIcons.wifi,
+          onPressed: _checkWifi,
         ),
         if (_wifi.isNotEmpty) Text(_wifi.join('\n'), style: SuType.body(c)),
         if (net?.gateway != null)
@@ -756,39 +732,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           [
             if (net != null && net.baselined)
               'Security score ${securityScore(net)}/100',
-            if (_status.isNotEmpty) _status,
             '${devices.length} saved · $untrusted not trusted',
           ].join('\n'),
           style: SuType.subtle(c),
         ),
-        if (_alerts.isNotEmpty)
-          SuNotification(
-            status: SuStatus.warning,
-            title: '${_alerts.length} new device(s)',
-            message: _alerts.join(', '),
-          ),
-        if (_twin case final twin?)
-          SuNotification(
-            status: twin.weaker ? SuStatus.error : SuStatus.warning,
-            title: twin.title,
-            message: twin.weaker
-                ? '${twin.message} (${evilTwinTechnique.id})'
-                : twin.message,
-            actionLabel: 'It is genuine',
-            onAction: _trustWifi,
-          ),
-        if (_routeChanges.isNotEmpty)
-          SuNotification(
-            status: SuStatus.warning,
-            title: 'Gateway or DNS changed',
-            message: _routeChanges.join('\n'),
-          ),
-        if (_opened.isNotEmpty)
-          SuNotification(
-            status: SuStatus.warning,
-            title: 'New open ports',
-            message: _openedLines(net!).join('\n'),
-          ),
       ],
       _Tab.devices => <Widget>[
         if (devices.isEmpty)
@@ -841,7 +788,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         if (_found.isEmpty)
           SuEmptyState(
             title: _finding ? 'Looking for subnets...' : 'No subnets yet',
-            message: 'Use Find subnets on the Scan tab.',
+            message: 'Tap Find subnets on the Scan tab.',
           )
         else if (!_finding && _status.isNotEmpty)
           Text(_status, style: SuType.subtle(c)),
@@ -855,64 +802,136 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
             onTap: _busy ? null : () => _choose(subnet),
           ),
       ],
+      _Tab.tools => const <Widget>[],
     };
-    return SafeArea(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SuPageHeader(
-            title: 'Subnetra',
-            subtitle: _ip == null ? 'Not on Wi-Fi' : 'This phone: $_ip',
-            leading: CustomPaint(
-              size: const Size.square(32),
-              painter: _MarkPainter(c.accentText),
-            ),
+    final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final viewed = _subnet == null ? null : _viewKey;
+    // The system back button returns to the first tab before leaving the app.
+    return PopScope(
+      canPop: _tab == _Tab.scan,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _go(_Tab.scan);
+      },
+      // Makes room for the keyboard, and keeps navigation within thumb reach.
+      child: SuAdaptiveScaffold(
+        selectedIndex: _tab.index,
+        onSelected: (i) => _go(_Tab.values[i]),
+        destinations: [
+          const SuDestination(label: 'Scan', icon: LucideIcons.scanLine),
+          SuDestination(
+            label: 'Devices (${devices.length})',
+            icon: LucideIcons.monitorSmartphone,
           ),
-          Padding(
-            padding: const EdgeInsets.all(SuSpace.s4),
-            child: Row(
-              spacing: SuSpace.s2,
-              children: [
-                for (final risk in Risk.values.reversed)
-                  Expanded(
-                    child: _RiskCount(
-                      risk: risk,
-                      count: counts[risk]!,
-                      selected: risk == only,
-                      onTap: counts[risk] == 0
-                          ? null
-                          : () => setState(() {
-                              _only = risk == only ? null : risk;
-                              _tab = _Tab.devices;
-                            }),
-                    ),
-                  ),
-              ],
-            ),
+          SuDestination(
+            label: 'Subnets (${_found.length})',
+            icon: LucideIcons.network,
           ),
-          // Above the tabs, so a running scan shows on every one.
-          if (_busy || _finding) SuProgressBar(value: _progress),
-          SuTabs(
-            tabs: [
-              'Scan',
-              'Devices (${devices.length})',
-              'Subnets (${_found.length})',
-            ],
-            index: _tab.index,
-            onChanged: (i) {
-              FocusManager.instance.primaryFocus?.unfocus();
-              setState(() => _tab = _Tab.values[i]);
-            },
-          ),
-          Expanded(
-            child: ListView(
-              // Each tab keeps its own scroll position.
-              key: PageStorageKey(_tab),
-              padding: const EdgeInsets.all(SuSpace.s4),
-              children: page,
-            ),
-          ),
+          const SuDestination(label: 'Tools', icon: LucideIcons.wrench),
         ],
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SuPageHeader(
+              title: 'Subnetra',
+              subtitle: _ip == null ? 'Not on Wi-Fi' : 'This phone: $_ip',
+              leading: CustomPaint(
+                size: const Size.square(32),
+                painter: _MarkPainter(c.accentText),
+              ),
+            ),
+            // The keyboard leaves little height, so the counts step aside.
+            if (!typing)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  SuSpace.s4,
+                  SuSpace.s3,
+                  SuSpace.s4,
+                  0,
+                ),
+                child: Row(
+                  spacing: SuSpace.s2,
+                  children: [
+                    for (final risk in Risk.values.reversed)
+                      Expanded(
+                        child: _RiskCount(
+                          risk: risk,
+                          count: counts[risk]!,
+                          selected: risk == only,
+                          onTap: counts[risk] == 0
+                              ? null
+                              : () => setState(() {
+                                  _only = risk == only ? null : risk;
+                                  _tab = _Tab.devices;
+                                }),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            // Above the content, so a running scan shows on every tab.
+            if (_busy || _finding) SuProgressBar(value: _progress),
+            Expanded(
+              child: _tab == _Tab.tools
+                  ? ToolsPage(
+                      network: viewed == null
+                          ? null
+                          : _inventory?.network(viewed),
+                      title: viewed == null
+                          ? ''
+                          : '${splitKey(viewed).$1} $_subnet.0/24'.trim(),
+                      onStopAccepting: (d, port) =>
+                          _accept(viewed!, d, port, false),
+                    )
+                  : ListView(
+                      // Each tab keeps its own scroll position.
+                      key: PageStorageKey(_tab),
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      padding: const EdgeInsets.all(SuSpace.s4),
+                      children: page,
+                    ),
+            ),
+            if (_tab == _Tab.scan)
+              Padding(
+                padding: const EdgeInsets.all(SuSpace.s3),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: SuSpace.s2,
+                  children: [
+                    if (_status.isNotEmpty)
+                      Text(_status, style: SuType.subtle(c)),
+                    ButtonRow(
+                      children: [
+                        SuButton(
+                          label: _busy ? 'Stop' : 'Scan',
+                          icon: _busy ? LucideIcons.square : LucideIcons.radar,
+                          onPressed: _inventory == null || _finding
+                              ? null
+                              : !_busy
+                              ? _start
+                              : _scan == null
+                              ? null
+                              : () => _finish('Scan stopped.'),
+                        ),
+                        SuButton(
+                          label: _finding ? 'Stop search' : 'Find subnets',
+                          kind: SuButtonKind.tertiary,
+                          icon: _finding ? LucideIcons.square : null,
+                          onPressed: _inventory == null || _busy
+                              ? null
+                              : !_finding
+                              ? _findSubnets
+                              : _find == null
+                              ? null
+                              : () => _endFind('Search stopped.'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -947,7 +966,8 @@ class _RiskCount extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(vertical: SuSpace.s2),
+          constraints: const BoxConstraints(minHeight: 48),
+          alignment: Alignment.center,
           decoration: BoxDecoration(
             color: c.layer,
             border: Border.all(
@@ -955,13 +975,15 @@ class _RiskCount extends StatelessWidget {
               width: selected ? 2 : 1,
             ),
           ),
-          child: Column(
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            spacing: SuSpace.s2,
             children: [
               Text(
                 '$count',
                 style: SuType.body(c).copyWith(
                   color: color,
-                  fontSize: 22,
+                  fontSize: 20,
                   fontWeight: FontWeight.w600,
                 ),
               ),

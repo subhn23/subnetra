@@ -382,11 +382,7 @@ void main() {
     expect(find.bySemanticsLabel('0 High risk'), findsOneWidget);
     expect(find.bySemanticsLabel('1 Info risk'), findsOneWidget);
 
-    await tester.tap(find.text('Scan').first);
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('More tools'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('More tools'));
+    await tester.tap(find.text('Tools'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Accepted risks'));
     await tester.pumpAndSettle();
@@ -400,6 +396,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('192.168.7.9 · 23 Telnet'), findsNothing);
     expect(inventory.network('192.168.7').devices.values.single.accepted, []);
+  });
+
+  testWidgets('back returns to the Scan tab before leaving', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('subnetra');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final inventory = (await tester.runAsync(
+      () => Inventory.load(File('${dir.path}/devices.json')),
+    ))!;
+    await tester.pumpWidget(
+      SubnetraApp(
+        load: () async => inventory,
+        findIp: () async => '192.168.7.4',
+        findWifi: () async => null,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tools'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(LucideIcons.radar), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byIcon(LucideIcons.radar), findsOneWidget);
   });
 
   testWidgets('a risk count filters the device list', (tester) async {

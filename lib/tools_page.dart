@@ -73,10 +73,13 @@ class ToolsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final net = network;
     final saved = net != null && net.devices.isNotEmpty;
-    return SubPage(
-      title: 'Tools',
-      subtitle: saved ? title : 'Scan a network to see history and reports.',
+    return ListView(
+      padding: const EdgeInsets.all(SuSpace.s4),
       children: [
+        Text(
+          saved ? title : 'Scan a network to see history and reports.',
+          style: SuType.subtle(SuTheme.of(context)),
+        ),
         SuListTile(
           title: 'DNS tampering check',
           subtitle: 'Is this network rewriting answers?',

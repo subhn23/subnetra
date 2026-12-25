@@ -20,7 +20,7 @@ Flutter and [Sutra UI](https://github.com/subhn23/sutra_ui).
   for ports newly opened on known ones
 - Your own label for each device
 - Accept an expected port on a device, so it stops counting as risk, and review all
-  accepted ports under More tools
+  accepted ports under Tools
 - Guesses each device's type, such as router, printer or camera
 - Search devices by name, address, type or port, and sort by address, risk or
   newest
