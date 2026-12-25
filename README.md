@@ -7,11 +7,13 @@ Flutter and [Sutra UI](https://github.com/subhn23/sutra_ui).
 **Scan only networks you own or have written permission to test.**
 
 ## Features
-- Device discovery on a private `/24`, using ping and TCP connections
+- Device discovery on a private subnet from `/22` to `/30`, using ping and TCP
+  connections
 - Checks 18 common ports and suggests how to close risky ones
 - Deep scan of one device on request: the first 1024 ports and other common
   service ports. Normal scans then also check what it found
-- Pick another private subnet that your router can reach
+- Pick another private subnet that your router can reach, from a list of
+  known ones or by typing it, and choose its size
 - Find subnets by probing common gateway addresses
 - Results saved on the phone, with a trusted-device list
 - Name each network (Home, Office, Cafe) and keep its devices separate. With

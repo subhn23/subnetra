@@ -4,6 +4,7 @@ import 'netinfo.dart';
 import 'probes.dart';
 import 'report.dart';
 import 'scanner.dart';
+import 'subnet.dart';
 
 /// Port scan, then a closer look at whatever answered.
 Future<Host?> probeDevice(
@@ -41,13 +42,13 @@ Future<String?> routerPrint(String gateway) async {
 /// The saved network, among those the user chose, that the phone is on now.
 Future<String?> matchNetwork(
   Inventory inventory,
-  String subnet,
+  String ip,
   Route route,
   Future<String?> Function(String) print,
 ) async {
   final candidates = [
     for (final key in inventory.autoKeys)
-      if (splitKey(key).$2 == subnet &&
+      if (inSubnet(ip, splitKey(key).$2) &&
           inventory.network(key).gateway == route.gateway &&
           inventory.network(key).dns.join(',') == route.dns.join(','))
         key,
@@ -74,9 +75,9 @@ Future<({String title, String text})?> autoScan(
   final ip = await findIp();
   final route = ip == null ? null : await findRoute();
   if (ip == null || route == null) return null;
-  final subnet = prefixOf(ip);
-  final key = await matchNetwork(inventory, subnet, route, print);
+  final key = await matchNetwork(inventory, ip, route, print);
   if (key == null) return null;
+  final subnet = splitKey(key).$2;
 
   final Stream<Host?> hosts;
   if (scan != null) {
@@ -84,7 +85,7 @@ Future<({String title, String text})?> autoScan(
   } else {
     final announced = await discover();
     hosts = scanNetwork(
-      subnetHosts('$subnet.0'),
+      hostsOf(subnet),
       probe: (ip) => probeDevice(
         ip,
         announced[ip],
@@ -109,7 +110,10 @@ Future<({String title, String text})?> autoScan(
   await inventory.save();
   if (found.isEmpty) return null;
   return (
-    title: 'Changes on ${splitKey(key).$1} $subnet.0/24'.replaceAll('  ', ' '),
+    title: 'Changes on ${splitKey(key).$1} ${cidrOf(subnet)}'.replaceAll(
+      '  ',
+      ' ',
+    ),
     text: found.join('\n'),
   );
 }

@@ -22,13 +22,6 @@ void main() {
     expect(isPrivateIPv4('8.8.8.8'), isFalse);
   });
 
-  test('subnet covers .1 to .254', () {
-    final hosts = subnetHosts('192.168.1.23');
-    expect(hosts.length, 254);
-    expect(hosts.first, '192.168.1.1');
-    expect(hosts.last, '192.168.1.254');
-  });
-
   test(
     'reports open ports, and a refused port still counts as alive',
     () async {
@@ -60,16 +53,6 @@ void main() {
   test('gateway candidates are unique private subnets', () {
     expect(gatewayCandidates.toSet().length, gatewayCandidates.length);
     expect(gatewayCandidates.every(isPrivateIPv4), isTrue);
-  });
-
-  test('reads a private /24 subnet', () {
-    expect(parseSubnet('192.168.2.0/24'), '192.168.2');
-    expect(parseSubnet(' 10.0.5 '), '10.0.5');
-    expect(parseSubnet('192.168.2.77'), '192.168.2');
-    expect(parseSubnet('192.168.0.0/16'), isNull);
-    expect(parseSubnet('8.8.8.0/24'), isNull);
-    expect(parseSubnet('192.168.300.0'), isNull);
-    expect(parseSubnet('nonsense'), isNull);
   });
 
   test(
@@ -346,9 +329,18 @@ void main() {
     await tester.enterText(field, '10,0,5');
     await tester.pumpAndSettle();
     expect(find.text('Scans 10.0.5.1 to 10.0.5.254'), findsOneWidget);
-    await tester.tap(find.byIcon(LucideIcons.locateFixed));
+    await tester.tap(find.bySemanticsLabel('Subnet size /24'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('/23'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Scans 10.0.4.1 to 10.0.5.254'), findsOneWidget);
+
+    await tester.tap(find.byIcon(LucideIcons.chevronDown).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('192.168.7.0/24'));
     await tester.pumpAndSettle();
     expect(tester.widget<EditableText>(field).controller.text, '192.168.7');
+    expect(find.bySemanticsLabel('Subnet size /24'), findsOneWidget);
   });
 
   testWidgets('a device opens its own page and comes back', (tester) async {

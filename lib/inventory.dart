@@ -160,9 +160,10 @@ class Network {
 
   /// Devices in address order.
   List<Device> get sorted =>
-      devices.values.toList()..sort((a, b) => _last(a).compareTo(_last(b)));
+      devices.values.toList()..sort((a, b) => _number(a).compareTo(_number(b)));
 
-  static int _last(Device d) => int.parse(d.ip.split('.').last);
+  static int _number(Device d) =>
+      d.ip.split('.').fold(0, (sum, octet) => sum * 256 + int.parse(octet));
 }
 
 typedef Event = ({DateTime at, String text});
@@ -259,6 +260,18 @@ class Inventory {
     for (final MapEntry(:key, :value) in _networks.entries)
       if (value.isSaved && splitKey(key).$1.isNotEmpty) splitKey(key).$1,
   }.toList()..sort();
+
+  /// Saved subnets, each with the names it was scanned under. The unnamed list
+  /// has an empty name.
+  Map<String, List<String>> get subnets {
+    final found = <String, List<String>>{};
+    for (final MapEntry(:key, :value) in _networks.entries) {
+      if (!value.isSaved) continue;
+      final (name, subnet) = splitKey(key);
+      (found[subnet] ??= []).add(name);
+    }
+    return found;
+  }
 
   /// Gives the unnamed list of a subnet its name, unless that name has one.
   void adopt(String subnet, String key) {

@@ -28,7 +28,9 @@ security** (Android 14, and the refusal message on Android 10).
 - [ ] Firewall rules for the phone and its hotspot
 
 ## Known gaps
-- [ ] Only `/24` subnets are supported
+- [ ] Subnets larger than `/22` are not offered, and the phone's own size is not
+  detected, so it starts at `/24`
+- [ ] Lists of overlapping subnets are kept apart
 - [ ] Devices are tracked by IP, so a changed lease can look like a new device
 - [ ] A port that misses one scan can be reported as new on the next
 - [ ] A changed IPv6 DNS address can raise a harmless warning

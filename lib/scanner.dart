@@ -294,23 +294,6 @@ Future<String?> localIp() async {
 /// The first three octets of [ip], which name its /24 network.
 String prefixOf(String ip) => ip.substring(0, ip.lastIndexOf('.'));
 
-/// Reads `192.168.2`, `192.168.2.7` or `192.168.2.0/24` as the prefix
-/// `192.168.2`. Null if it is not a private /24.
-String? parseSubnet(String input) {
-  var text = input.trim();
-  if (text.endsWith('/24')) text = text.substring(0, text.length - 3);
-  if (text.split('.').length == 3) text = '$text.0';
-  final octets = text.split('.').map(int.tryParse).toList();
-  if (octets.any((o) => o == null || o < 0 || o > 255)) return null;
-  return isPrivateIPv4(text) ? prefixOf(octets.join('.')) : null;
-}
-
-/// All host addresses in the /24 around [ip].
-List<String> subnetHosts(String ip) {
-  final prefix = ip.substring(0, ip.lastIndexOf('.'));
-  return [for (var i = 1; i < 255; i++) '$prefix.$i'];
-}
-
 enum _State { open, closed, silent }
 
 Future<_State> _probe(String ip, int port, Duration timeout) async {

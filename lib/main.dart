@@ -18,9 +18,11 @@ import 'discovery.dart';
 import 'inventory.dart';
 import 'mark.dart';
 import 'netinfo.dart';
+import 'picker.dart';
 import 'report.dart';
 import 'tools_page.dart';
 import 'scanner.dart';
+import 'subnet.dart';
 
 Future<Inventory> _loadSaved() async => Inventory.load(
   File('${(await getApplicationSupportDirectory()).path}/devices.json'),
@@ -91,6 +93,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   bool _finding = false;
   String? _ip;
   String? _subnet;
+
+  /// The subnet size chosen beside the address.
+  int _bits = 24;
   String? _error;
   String _status = '';
   double _progress = 0;
@@ -153,9 +158,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     setState(() {
       _ip = ip;
       if (ip == null) return;
-      final subnet = prefixOf(ip);
+      var subnet = prefixOf(ip);
       var name = _nameField.text;
-      if (known != null && splitKey(known).$2 == subnet) {
+      if (known != null && inSubnet(ip, splitKey(known).$2)) {
+        subnet = splitKey(known).$2;
         name = splitKey(known).$1;
       } else if (moved) {
         // Offer a name only if exactly one network uses this subnet.
@@ -168,7 +174,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         return;
       }
       _nameField.text = name;
-      _subnetField.text = subnet;
+      _showSubnet(subnet);
       _select(subnet);
     });
   }
@@ -243,43 +249,109 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   /// Shows the saved devices of the typed subnet.
   void _pick(String text) {
-    final subnet = parseSubnet(text);
+    final subnet = parseSubnet(text, _bits);
     setState(() {
       _error = null;
       if (subnet != _subnet) _select(subnet);
     });
   }
 
-  void _editSubnet(String text) {
-    // Some number keyboards offer a comma where the dot should be.
-    if (text.contains(',')) {
-      _subnetField.value = _subnetField.value.copyWith(
-        text: text.replaceAll(',', '.'),
-      );
-    }
-    _pick(_subnetField.text);
+  void _showSubnet(String subnet) {
+    _bits = bitsOf(subnet);
+    _subnetField.text = addressOf(subnet);
   }
 
-  /// The fixed end of the address, then one tap back to this phone's own
-  /// subnet, or to an empty field.
-  Widget _subnetTrailing(SuColors c) {
-    final text = _subnetField.text;
+  void _editSubnet(String text) {
+    // Some number keyboards offer a comma where the dot should be.
+    var clean = text.replaceAll(',', '.');
+    // A pasted size moves to the size list.
+    final slash = clean.indexOf('/');
+    final size = slash < 0 ? null : int.tryParse(clean.substring(slash + 1));
+    if (subnetSizes.contains(size)) {
+      _bits = size!;
+      clean = clean.substring(0, slash);
+    }
+    if (clean != text) {
+      _subnetField.value = TextEditingValue(
+        text: clean,
+        selection: TextSelection.collapsed(offset: clean.length),
+      );
+    }
+    _pick(clean);
+  }
+
+  /// This phone's subnet, the ones just found and the saved ones.
+  Future<void> _pickKnown() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final saved = _inventory!.subnets;
     final own = _ip == null ? null : prefixOf(_ip!);
-    final away = own != null && parseSubnet(text) != own;
+    final choices = <Choice<String>>[
+      for (final subnet in {?own, ..._found, ...saved.keys})
+        (
+          value: subnet,
+          title: cidrOf(subnet),
+          subtitle: [
+            if (_ip != null && inSubnet(_ip!, subnet)) 'This phone',
+            ...?saved[subnet]?.map((n) => n.isEmpty ? 'Saved' : n),
+          ].join(' · '),
+        ),
+    ];
+    final subnet = await pickFrom<String>(
+      context,
+      title: 'Known subnets',
+      choices: choices,
+      selected: _subnet,
+    );
+    if (subnet == null || !mounted) return;
+    // Show the list saved there, not an empty one under another name.
+    final names = saved[subnet];
+    if (names != null && !names.contains(_nameField.text.trim())) {
+      _nameField.text = names.first;
+    }
+    _choose(subnet);
+  }
+
+  Future<void> _pickSize() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final bits = await pickFrom<int>(
+      context,
+      title: 'Subnet size',
+      choices: [
+        for (final bits in subnetSizes)
+          (
+            value: bits,
+            title: '/$bits',
+            subtitle: '${(1 << (32 - bits)) - 2} addresses',
+          ),
+      ],
+      selected: _bits,
+    );
+    if (bits == null || !mounted) return;
+    _bits = bits;
+    _pick(_subnetField.text);
+    // The same text can now name another subnet, or none.
+    setState(() {});
+  }
+
+  Widget _subnetTrailing() {
+    final idle = !_busy && !_finding;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // Not shown after a whole address, which would read wrongly.
-        if (text.split('.').length == 3 && !text.endsWith('.'))
-          Text('.0/24', style: SuType.subtle(c)),
-        if (!_busy && !_finding && (away || text.isNotEmpty))
+        if (idle && _subnetField.text.isNotEmpty)
           SuIconButton(
-            icon: away ? LucideIcons.locateFixed : LucideIcons.x,
-            semanticLabel: away ? "Use this phone's subnet" : 'Clear subnet',
+            icon: LucideIcons.x,
+            semanticLabel: 'Clear subnet',
             onPressed: () {
-              _subnetField.text = away ? own : '';
-              _pick(_subnetField.text);
+              _subnetField.clear();
+              _pick('');
             },
+          ),
+        if (idle && _inventory != null)
+          SuIconButton(
+            icon: LucideIcons.chevronDown,
+            semanticLabel: 'Known subnets',
+            onPressed: _pickKnown,
           ),
       ],
     );
@@ -330,13 +402,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   }
 
   void _choose(String subnet) {
-    _subnetField.text = subnet;
+    _showSubnet(subnet);
     _pick(_subnetField.text);
     setState(() => _tab = _Tab.scan);
   }
 
   Future<void> _start() async {
-    final subnet = parseSubnet(_subnetField.text);
+    final subnet = parseSubnet(_subnetField.text, _bits);
     if (subnet == null) {
       setState(() => _error = 'Enter a private network, such as 192.168.1');
       return;
@@ -368,9 +440,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final inventory = _inventory!;
     inventory.adopt(subnet, _key);
     final key = _key;
-    final targets = subnetHosts('$subnet.0');
+    final targets = hostsOf(subnet);
     // Gateway, DNS and announcements only describe the phone's own subnet.
-    final local = subnet == prefixOf(ip);
+    final local = inSubnet(ip, subnet);
     final route = local ? await currentRoute() : null;
     final announced = local ? await discover() : <String, Set<String>>{};
     final wifi = local ? await widget.findWifi() : null;
@@ -433,7 +505,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   Future<void> _rescan() async {
     if (_busy || _finding || _inventory == null) return;
     // The reason a scan cannot start is shown on the Scan tab.
-    if (parseSubnet(_subnetField.text) == null) {
+    if (parseSubnet(_subnetField.text, _bits) == null) {
       _go(_Tab.scan);
     } else if (await widget.findIp() == null) {
       if (mounted) {
@@ -467,7 +539,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     _scan = null;
     final net = _inventory!.network(_key);
     final first = complete && !net.baselined;
-    if (_ip != null && _subnet == prefixOf(_ip!) && net.gateway != null) {
+    if (_ip != null && inSubnet(_ip!, _subnet!) && net.gateway != null) {
       net.router = await routerPrint(net.gateway!);
     }
     await setScanning(false);
@@ -489,7 +561,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     ];
     if (found.isNotEmpty) {
       await notify(
-        '${found.join(', ')} · ${splitKey(_key).$1} $_subnet.0/24',
+        '${found.join(', ')} · ${splitKey(_key).$1} ${cidrOf(_subnet!)}',
         [..._routeChanges, ..._alerts, ..._openedLines(net)].join(', '),
       );
     }
@@ -687,7 +759,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     DeviceType typeFor(Device d) =>
         typeOf(d, isSelf: d.ip == _ip, isGateway: d.ip == net?.gateway);
     final query = _searchField.text;
-    final typed = parseSubnet(_subnetField.text);
+    final typed = parseSubnet(_subnetField.text, _bits);
+    final hosts = typed == null ? null : hostsOf(typed);
     final shown = sortDevices([
       for (final d in devices)
         if ((only == null || d.risk == only) &&
@@ -761,21 +834,43 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
             onPressed: _manage,
           ),
         const SizedBox(height: SuSpace.s3),
-        SuTextField(
+        Row(
           key: const ValueKey('subnet'),
-          controller: _subnetField,
-          label: 'Subnet to scan',
-          hint: '192.168.1',
-          helper: typed == null
-              ? 'The first three numbers of a private network.'
-              : 'Scans $typed.1 to $typed.254',
-          errorText: _error,
-          enabled: !_busy && !_finding,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          textInputAction: TextInputAction.go,
-          onChanged: _editSubnet,
-          onSubmitted: (_) => _start(),
-          trailing: _subnetTrailing(c),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: SuSpace.s2,
+          children: [
+            Expanded(
+              child: SuTextField(
+                controller: _subnetField,
+                label: 'Subnet to scan',
+                hint: '192.168.1',
+                errorText: _error,
+                enabled: !_busy && !_finding,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                textInputAction: TextInputAction.go,
+                onChanged: _editSubnet,
+                onSubmitted: (_) => _start(),
+                trailing: _subnetTrailing(),
+              ),
+            ),
+            SizedBox(
+              width: 96,
+              child: _SizeField(
+                bits: _bits,
+                onTap: _busy || _finding ? null : _pickSize,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: SuSpace.s1),
+        Text(
+          hosts == null
+              ? 'A private address, such as 192.168.1'
+              : 'Scans ${hosts.first} to ${hosts.last}'
+                    '${_bits < 24 ? ', which takes longer' : ''}',
+          style: SuType.caption(c),
         ),
         const SizedBox(height: SuSpace.s2),
         SuButton(
@@ -796,7 +891,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                 net.baselined &&
                     net.router != null &&
                     _ip != null &&
-                    _subnet == prefixOf(_ip!)))
+                    inSubnet(_ip!, _subnet!)))
           SuSwitchTile(
             label: 'Scan this network automatically',
             value: net.auto,
@@ -879,8 +974,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           Text(_status, style: SuType.subtle(c)),
         for (final subnet in _found)
           SuListTile(
-            title: '$subnet.0/24',
-            subtitle: _ip != null && subnet == prefixOf(_ip!)
+            title: cidrOf(subnet),
+            subtitle: _ip != null && inSubnet(_ip!, subnet)
                 ? 'This phone'
                 : null,
             selected: subnet == _subnet,
@@ -963,7 +1058,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                           : _inventory?.network(viewed),
                       title: viewed == null
                           ? ''
-                          : '${splitKey(viewed).$1} $_subnet.0/24'.trim(),
+                          : '${splitKey(viewed).$1} ${cidrOf(_subnet!)}'.trim(),
                       onStopAccepting: (d, port) =>
                           _accept(viewed!, d, port, false),
                     )
@@ -1024,6 +1119,51 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Looks like the address field beside it and opens the list of sizes.
+class _SizeField extends StatelessWidget {
+  const _SizeField({required this.bits, required this.onTap});
+
+  final int bits;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = SuTheme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Size', style: SuType.caption(c)),
+        const SizedBox(height: SuSpace.s2),
+        Semantics(
+          button: true,
+          enabled: onTap != null,
+          label: 'Subnet size /$bits',
+          excludeSemantics: true,
+          onTap: onTap,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onTap,
+            child: Container(
+              height: 48,
+              padding: const EdgeInsets.symmetric(horizontal: SuSpace.s3),
+              decoration: BoxDecoration(
+                color: c.layerRaised,
+                border: Border(bottom: BorderSide(color: c.borderStrong)),
+              ),
+              child: Row(
+                children: [
+                  Expanded(child: Text('/$bits', style: SuType.body(c))),
+                  Icon(LucideIcons.chevronDown, size: 18, color: c.text),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
