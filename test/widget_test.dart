@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/widgets.dart' show EditableText, Scrollable;
+import 'package:flutter/widgets.dart' show EditableText;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:subnetra/cve.dart';
 import 'package:subnetra/discovery.dart';
@@ -263,7 +263,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Scan'), findsOneWidget);
+    expect(find.byIcon(LucideIcons.radar), findsOneWidget);
     expect(find.text('Find subnets'), findsOneWidget);
     expect(find.text('192.168.7.0/24'), findsWidgets);
   });
@@ -283,20 +283,43 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.text('192.168.7.9'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.ensureVisible(find.text('192.168.7.9'));
+    // Telnet is open, so it counts as high risk.
+    expect(find.bySemanticsLabel('1 High risk'), findsOneWidget);
+    expect(find.text('192.168.7.9'), findsNothing);
+    await tester.tap(find.text('Devices (1)'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('192.168.7.9'));
     await tester.pumpAndSettle();
     expect(find.text('23 Telnet'), findsOneWidget);
-    expect(find.text('Scan'), findsNothing);
+    expect(find.byIcon(LucideIcons.radar), findsNothing);
     await tester.tap(find.byIcon(LucideIcons.arrowLeft));
     await tester.pumpAndSettle();
     expect(find.text('23 Telnet'), findsNothing);
+  });
+
+  testWidgets('a risk count filters the device list', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('subnetra');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final inventory = (await tester.runAsync(
+      () => Inventory.load(File('${dir.path}/devices.json')),
+    ))!;
+    inventory.record('192.168.7', Host('192.168.7.8', []), DateTime(2026));
+    inventory.record('192.168.7', Host('192.168.7.9', [23]), DateTime(2026));
+    await tester.pumpWidget(
+      SubnetraApp(
+        load: () async => inventory,
+        findIp: () async => '192.168.7.4',
+        findWifi: () async => null,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('High'));
+    await tester.pumpAndSettle();
+    expect(find.text('192.168.7.9'), findsOneWidget);
+    expect(find.text('192.168.7.8'), findsNothing);
+    await tester.tap(find.text('Show all 2 devices'));
+    await tester.pumpAndSettle();
+    expect(find.text('192.168.7.8'), findsOneWidget);
   });
 
   testWidgets('a known Wi-Fi fills in its name', (tester) async {

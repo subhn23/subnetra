@@ -56,6 +56,8 @@ class SubnetraApp extends StatelessWidget {
   );
 }
 
+enum _Tab { scan, devices, subnets }
+
 class ScanPage extends StatefulWidget {
   const ScanPage({
     super.key,
@@ -96,6 +98,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   Wifi? _connected;
   TwinWarning? _twin;
   Map<String, Set<String>> _announced = {};
+  var _tab = _Tab.scan;
+
+  /// Set by tapping a risk count; the device list then shows only that level.
+  Risk? _only;
 
   @override
   void setState(VoidCallback fn) {
@@ -218,6 +224,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     _opened.clear();
     _routeChanges = [];
     _status = '';
+    _only = null;
   }
 
   void _useName(String name) {
@@ -276,12 +283,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     setState(() {
       _finding = false;
       _status = status;
+      if (_found.isNotEmpty) _tab = _Tab.subnets;
     });
   }
 
   void _choose(String subnet) {
     _subnetField.text = '$subnet.0/24';
     _pick(_subnetField.text);
+    setState(() => _tab = _Tab.scan);
   }
 
   Future<void> _start() async {
@@ -529,8 +538,217 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         : _inventory!.network(_viewKey);
     final devices = net?.sorted ?? const <Device>[];
     final untrusted = devices.where((d) => !d.trusted).length;
+    final counts = {
+      for (final risk in Risk.values)
+        risk: devices.where((d) => riskOf(d.openPorts) == risk).length,
+    };
+    // A level with nothing left in it no longer filters.
+    final only = (counts[_only] ?? 0) > 0 ? _only : null;
+    final shown = only == null
+        ? devices
+        : [
+            for (final d in devices)
+              if (riskOf(d.openPorts) == only) d,
+          ];
+    final page = switch (_tab) {
+      _Tab.scan => <Widget>[
+        SuTextField(
+          controller: _nameField,
+          label: 'Network name',
+          hint: 'Home, Office, Cafe',
+          helper: net != null && _viewKey != _key && net.devices.isNotEmpty
+              ? 'Scan to give these ${net.devices.length} devices '
+                    'this name.'
+              : 'Each name keeps its own device list.',
+          enabled: !_busy && !_finding,
+          onChanged: (_) => setState(() => _select(_subnet)),
+        ),
+        if (_inventory?.names case final names? when names.isNotEmpty) ...[
+          const SizedBox(height: SuSpace.s2),
+          Wrap(
+            spacing: SuSpace.s2,
+            runSpacing: SuSpace.s2,
+            children: [
+              for (final name in names)
+                SuButton(
+                  label: name,
+                  kind: name == _nameField.text.trim()
+                      ? SuButtonKind.secondary
+                      : SuButtonKind.ghost,
+                  onPressed: _busy || _finding ? null : () => _useName(name),
+                ),
+            ],
+          ),
+        ],
+        if (net != null && net.isSaved && !_busy && !_finding)
+          SuButton(
+            label: 'Rename or delete',
+            kind: SuButtonKind.ghost,
+            icon: LucideIcons.settings2,
+            onPressed: _manage,
+          ),
+        const SizedBox(height: SuSpace.s3),
+        SuTextField(
+          controller: _subnetField,
+          label: 'Subnet to scan',
+          hint: '192.168.1.0/24',
+          errorText: _error,
+          enabled: !_busy && !_finding,
+          keyboardType: TextInputType.text,
+          onChanged: _pick,
+        ),
+        const SizedBox(height: SuSpace.s3),
+        SuButton(
+          label: _busy ? 'Stop' : 'Scan',
+          icon: _busy ? LucideIcons.square : LucideIcons.radar,
+          onPressed: _inventory == null || _finding
+              ? null
+              : !_busy
+              ? _start
+              : _scan == null
+              ? null
+              : () => _finish('Scan stopped.'),
+        ),
+        const SizedBox(height: SuSpace.s2),
+        SuButton(
+          label: _finding ? 'Stop search' : 'Find subnets',
+          kind: SuButtonKind.tertiary,
+          icon: _finding ? LucideIcons.square : LucideIcons.search,
+          onPressed: _inventory == null || _busy
+              ? null
+              : !_finding
+              ? _findSubnets
+              : _find == null
+              ? null
+              : () => _endFind('Search stopped.'),
+        ),
+        const SizedBox(height: SuSpace.s2),
+        SuButton(
+          label: 'Check Wi-Fi security',
+          kind: SuButtonKind.ghost,
+          icon: LucideIcons.wifi,
+          onPressed: _checkWifi,
+        ),
+        SuButton(
+          label: 'More tools',
+          kind: SuButtonKind.ghost,
+          icon: LucideIcons.wrench,
+          onPressed: () {
+            final shown = _subnet == null ? null : _viewKey;
+            Navigator.of(context).push<void>(
+              PageRouteBuilder(
+                pageBuilder: (_, _, _) => ToolsPage(
+                  network: shown == null ? null : _inventory?.network(shown),
+                  title: shown == null
+                      ? ''
+                      : '${splitKey(shown).$1} $_subnet.0/24'.trim(),
+                ),
+              ),
+            );
+          },
+        ),
+        if (_wifi.isNotEmpty) Text(_wifi.join('\n'), style: SuType.body(c)),
+        if (net?.gateway != null)
+          Text(
+            'Gateway ${net!.gateway} · DNS ${net.dns.join(', ')}',
+            style: SuType.subtle(c),
+          ),
+        // Offered only for the network the phone is on, once scanned.
+        if (net != null &&
+            (net.auto ||
+                net.baselined &&
+                    net.router != null &&
+                    _ip != null &&
+                    _subnet == prefixOf(_ip!)))
+          SuSwitchTile(
+            label: 'Scan this network automatically',
+            value: net.auto,
+            onChanged: (on) => _setAuto(net, on),
+          ),
+        const SizedBox(height: SuSpace.s2),
+        Text(
+          [
+            if (net != null && net.baselined)
+              'Security score ${securityScore(net)}/100',
+            if (_status.isNotEmpty) _status,
+            '${devices.length} saved · $untrusted not trusted',
+          ].join('\n'),
+          style: SuType.subtle(c),
+        ),
+        if (_alerts.isNotEmpty)
+          SuNotification(
+            status: SuStatus.warning,
+            title: '${_alerts.length} new device(s)',
+            message: _alerts.join(', '),
+          ),
+        if (_twin case final twin?)
+          SuNotification(
+            status: twin.weaker ? SuStatus.error : SuStatus.warning,
+            title: twin.title,
+            message: twin.weaker
+                ? '${twin.message} (${evilTwinTechnique.id})'
+                : twin.message,
+            actionLabel: 'It is genuine',
+            onAction: _trustWifi,
+          ),
+        if (_routeChanges.isNotEmpty)
+          SuNotification(
+            status: SuStatus.warning,
+            title: 'Gateway or DNS changed',
+            message: _routeChanges.join('\n'),
+          ),
+        if (_opened.isNotEmpty)
+          SuNotification(
+            status: SuStatus.warning,
+            title: 'New open ports',
+            message: _openedLines(net!).join('\n'),
+          ),
+      ],
+      _Tab.devices => <Widget>[
+        if (devices.isEmpty)
+          SuEmptyState(
+            title: _busy ? 'Scanning...' : 'No saved devices',
+            message: 'Scan only networks you own or may test.',
+          ),
+        if (only != null)
+          SuButton(
+            label: 'Show all ${devices.length} devices',
+            kind: SuButtonKind.ghost,
+            icon: LucideIcons.x,
+            onPressed: () => setState(() => _only = null),
+          ),
+        for (final d in shown)
+          _DeviceTile(
+            key: ValueKey('$_subnet ${d.ip}'),
+            device: d,
+            isSelf: d.ip == _ip,
+            isNew: d.flagged || _alerts.contains(d.ip),
+            seen: d.lastSeen == net!.lastScan,
+            onTap: () => _show(d.ip),
+          ),
+      ],
+      _Tab.subnets => <Widget>[
+        if (_found.isEmpty)
+          SuEmptyState(
+            title: _finding ? 'Looking for subnets...' : 'No subnets yet',
+            message: 'Use Find subnets on the Scan tab.',
+          )
+        else if (!_finding && _status.isNotEmpty)
+          Text(_status, style: SuType.subtle(c)),
+        for (final subnet in _found)
+          SuListTile(
+            title: '$subnet.0/24',
+            subtitle: _ip != null && subnet == prefixOf(_ip!)
+                ? 'This phone'
+                : null,
+            selected: subnet == _subnet,
+            onTap: _busy ? null : () => _choose(subnet),
+          ),
+      ],
+    };
     return SafeArea(
-      child: ListView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SuPageHeader(
             title: 'Subnetra',
@@ -542,206 +760,105 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           ),
           Padding(
             padding: const EdgeInsets.all(SuSpace.s4),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+            child: Row(
+              spacing: SuSpace.s2,
               children: [
-                SuTextField(
-                  controller: _nameField,
-                  label: 'Network name',
-                  hint: 'Home, Office, Cafe',
-                  helper:
-                      net != null && _viewKey != _key && net.devices.isNotEmpty
-                      ? 'Scan to give these ${net.devices.length} devices '
-                            'this name.'
-                      : 'Each name keeps its own device list.',
-                  enabled: !_busy && !_finding,
-                  onChanged: (_) => setState(() => _select(_subnet)),
-                ),
-                if (_inventory?.names case final names?
-                    when names.isNotEmpty) ...[
-                  const SizedBox(height: SuSpace.s2),
-                  Wrap(
-                    spacing: SuSpace.s2,
-                    runSpacing: SuSpace.s2,
-                    children: [
-                      for (final name in names)
-                        SuButton(
-                          label: name,
-                          kind: name == _nameField.text.trim()
-                              ? SuButtonKind.secondary
-                              : SuButtonKind.ghost,
-                          onPressed: _busy || _finding
-                              ? null
-                              : () => _useName(name),
-                        ),
-                    ],
+                for (final risk in Risk.values.reversed)
+                  Expanded(
+                    child: _RiskCount(
+                      risk: risk,
+                      count: counts[risk]!,
+                      selected: risk == only,
+                      onTap: counts[risk] == 0
+                          ? null
+                          : () => setState(() {
+                              _only = risk == only ? null : risk;
+                              _tab = _Tab.devices;
+                            }),
+                    ),
                   ),
-                ],
-                if (net != null && net.isSaved && !_busy && !_finding)
-                  SuButton(
-                    label: 'Rename or delete',
-                    kind: SuButtonKind.ghost,
-                    icon: LucideIcons.settings2,
-                    onPressed: _manage,
-                  ),
-                const SizedBox(height: SuSpace.s3),
-                SuTextField(
-                  controller: _subnetField,
-                  label: 'Subnet to scan',
-                  hint: '192.168.1.0/24',
-                  errorText: _error,
-                  enabled: !_busy && !_finding,
-                  keyboardType: TextInputType.text,
-                  onChanged: _pick,
-                ),
-                const SizedBox(height: SuSpace.s3),
-                SuButton(
-                  label: _busy ? 'Stop' : 'Scan',
-                  icon: _busy ? LucideIcons.square : LucideIcons.radar,
-                  onPressed: _inventory == null || _finding
-                      ? null
-                      : !_busy
-                      ? _start
-                      : _scan == null
-                      ? null
-                      : () => _finish('Scan stopped.'),
-                ),
-                const SizedBox(height: SuSpace.s2),
-                SuButton(
-                  label: _finding ? 'Stop search' : 'Find subnets',
-                  kind: SuButtonKind.tertiary,
-                  icon: _finding ? LucideIcons.square : LucideIcons.search,
-                  onPressed: _inventory == null || _busy
-                      ? null
-                      : !_finding
-                      ? _findSubnets
-                      : _find == null
-                      ? null
-                      : () => _endFind('Search stopped.'),
-                ),
-                if (_busy || _finding) ...[
-                  const SizedBox(height: SuSpace.s3),
-                  SuProgressBar(value: _progress),
-                ],
-                const SizedBox(height: SuSpace.s2),
-                SuButton(
-                  label: 'Check Wi-Fi security',
-                  kind: SuButtonKind.ghost,
-                  icon: LucideIcons.wifi,
-                  onPressed: _checkWifi,
-                ),
-                SuButton(
-                  label: 'More tools',
-                  kind: SuButtonKind.ghost,
-                  icon: LucideIcons.wrench,
-                  onPressed: () {
-                    final shown = _subnet == null ? null : _viewKey;
-                    Navigator.of(context).push<void>(
-                      PageRouteBuilder(
-                        pageBuilder: (_, _, _) => ToolsPage(
-                          network: shown == null
-                              ? null
-                              : _inventory?.network(shown),
-                          title: shown == null
-                              ? ''
-                              : '${splitKey(shown).$1} $_subnet.0/24'.trim(),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-                if (_wifi.isNotEmpty)
-                  Text(_wifi.join('\n'), style: SuType.body(c)),
-                if (net?.gateway != null)
-                  Text(
-                    'Gateway ${net!.gateway} · DNS ${net.dns.join(', ')}',
-                    style: SuType.subtle(c),
-                  ),
-                // Offered only for the network the phone is on, once scanned.
-                if (net != null &&
-                    (net.auto ||
-                        net.baselined &&
-                            net.router != null &&
-                            _ip != null &&
-                            _subnet == prefixOf(_ip!)))
-                  SuSwitchTile(
-                    label: 'Scan this network automatically',
-                    value: net.auto,
-                    onChanged: (on) => _setAuto(net, on),
-                  ),
-                const SizedBox(height: SuSpace.s2),
-                Text(
-                  [
-                    if (net != null && net.baselined)
-                      'Security score ${securityScore(net)}/100',
-                    if (_status.isNotEmpty) _status,
-                    '${devices.length} saved · $untrusted not trusted',
-                  ].join('\n'),
-                  style: SuType.subtle(c),
-                ),
               ],
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: SuSpace.s4),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final subnet in _found)
-                  SuListTile(
-                    title: '$subnet.0/24',
-                    subtitle: _ip != null && subnet == prefixOf(_ip!)
-                        ? 'This phone'
-                        : null,
-                    selected: subnet == _subnet,
-                    onTap: _busy ? null : () => _choose(subnet),
-                  ),
-                if (_alerts.isNotEmpty)
-                  SuNotification(
-                    status: SuStatus.warning,
-                    title: '${_alerts.length} new device(s)',
-                    message: _alerts.join(', '),
-                  ),
-                if (_twin case final twin?)
-                  SuNotification(
-                    status: twin.weaker ? SuStatus.error : SuStatus.warning,
-                    title: twin.title,
-                    message: twin.weaker
-                        ? '${twin.message} (${evilTwinTechnique.id})'
-                        : twin.message,
-                    actionLabel: 'It is genuine',
-                    onAction: _trustWifi,
-                  ),
-                if (_routeChanges.isNotEmpty)
-                  SuNotification(
-                    status: SuStatus.warning,
-                    title: 'Gateway or DNS changed',
-                    message: _routeChanges.join('\n'),
-                  ),
-                if (_opened.isNotEmpty)
-                  SuNotification(
-                    status: SuStatus.warning,
-                    title: 'New open ports',
-                    message: _openedLines(net!).join('\n'),
-                  ),
-                if (devices.isEmpty && !_busy)
-                  const SuEmptyState(
-                    title: 'No saved devices',
-                    message: 'Scan only networks you own or may test.',
-                  ),
-                for (final d in devices)
-                  _DeviceTile(
-                    key: ValueKey('$_subnet ${d.ip}'),
-                    device: d,
-                    isSelf: d.ip == _ip,
-                    isNew: d.flagged || _alerts.contains(d.ip),
-                    seen: d.lastSeen == net!.lastScan,
-                    onTap: () => _show(d.ip),
-                  ),
-              ],
+          // Above the tabs, so a running scan shows on every one.
+          if (_busy || _finding) SuProgressBar(value: _progress),
+          SuTabs(
+            tabs: [
+              'Scan',
+              'Devices (${devices.length})',
+              'Subnets (${_found.length})',
+            ],
+            index: _tab.index,
+            onChanged: (i) {
+              FocusManager.instance.primaryFocus?.unfocus();
+              setState(() => _tab = _Tab.values[i]);
+            },
+          ),
+          Expanded(
+            child: ListView(
+              // Each tab keeps its own scroll position.
+              key: PageStorageKey(_tab),
+              padding: const EdgeInsets.all(SuSpace.s4),
+              children: page,
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// How many devices are at one risk level.
+class _RiskCount extends StatelessWidget {
+  const _RiskCount({
+    required this.risk,
+    required this.count,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final Risk risk;
+  final int count;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = SuTheme.of(context);
+    final color = _riskColors(c)[risk]!;
+    final label = '${risk.name[0].toUpperCase()}${risk.name.substring(1)}';
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '$count $label risk',
+      excludeSemantics: true,
+      onTap: onTap,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: SuSpace.s2),
+          decoration: BoxDecoration(
+            color: c.layer,
+            border: Border.all(
+              color: selected ? color : c.border,
+              width: selected ? 2 : 1,
+            ),
+          ),
+          child: Column(
+            children: [
+              Text(
+                '$count',
+                style: SuType.body(c).copyWith(
+                  color: color,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              Text(label, style: SuType.caption(c)),
+            ],
+          ),
+        ),
       ),
     );
   }
