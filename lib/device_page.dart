@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:sutra_ui/sutra_ui.dart';
 
@@ -6,9 +8,10 @@ import 'button_row.dart';
 import 'cve.dart';
 import 'device_type.dart';
 import 'inventory.dart';
+import 'probes.dart';
 import 'scanner.dart';
 
-String portName(int port) => '$port ${ports[port]?.service ?? 'unknown'}';
+String portName(int port) => '$port ${portInfo(port)?.service ?? 'unknown'}';
 
 String _when(DateTime t) => t.toString().substring(0, 16);
 
@@ -25,6 +28,7 @@ class DevicePage extends StatelessWidget {
     required this.onRename,
     required this.onReview,
     required this.onAccept,
+    required this.onDeepScan,
   });
 
   final Device device;
@@ -36,6 +40,7 @@ class DevicePage extends StatelessWidget {
   final VoidCallback onRename;
   final VoidCallback onReview;
   final void Function(int port, bool accepted) onAccept;
+  final VoidCallback? onDeepScan;
 
   /// What can be done about one open port.
   Widget _actions(BuildContext context, int port) {
@@ -52,7 +57,7 @@ class DevicePage extends StatelessWidget {
               showSuDialog<void>(context, builder: (_) => _CveDialog(product)),
         ),
       // Only a port that counts as risk can be accepted.
-      if ((ports[port]?.risk ?? Risk.info) != Risk.info)
+      if ((portInfo(port)?.risk ?? Risk.info) != Risk.info)
         SuButton(
           label: accepted ? 'Stop accepting' : 'Accept risk',
           kind: SuButtonKind.ghost,
@@ -131,12 +136,12 @@ class DevicePage extends StatelessWidget {
                             style: SuType.body(c).copyWith(
                               color: d.accepted.contains(port)
                                   ? c.textSubtle
-                                  : colors[ports[port]?.risk ?? Risk.info],
+                                  : colors[portInfo(port)?.risk ?? Risk.info],
                               fontWeight: FontWeight.w600,
                             ),
                           ),
                           Text(
-                            ports[port]?.advice ?? '',
+                            portInfo(port)?.advice ?? '',
                             style: SuType.subtle(c),
                           ),
                           if (portTechniques[port] case final t?)
@@ -163,6 +168,13 @@ class DevicePage extends StatelessWidget {
                         style: SuType.subtle(c),
                       ),
                     ),
+                  const SizedBox(height: SuSpace.s3),
+                  SuButton(
+                    label: 'Deep scan',
+                    kind: SuButtonKind.tertiary,
+                    icon: LucideIcons.scanSearch,
+                    onPressed: onDeepScan,
+                  ),
                   if (d.newPorts.isNotEmpty)
                     SuButton(
                       label: 'Mark ports reviewed',
@@ -200,6 +212,74 @@ class DevicePage extends StatelessWidget {
       ),
     );
   }
+}
+
+typedef DeepResult = ({List<int> open, Inspection seen, bool answered});
+
+/// Asks first, then shows progress. Closes with the result, or null if the
+/// user cancels.
+class DeepScanDialog extends StatefulWidget {
+  const DeepScanDialog(this.ip, {super.key});
+  final String ip;
+
+  @override
+  State<DeepScanDialog> createState() => _DeepScanDialogState();
+}
+
+class _DeepScanDialogState extends State<DeepScanDialog> {
+  StreamSubscription<Object>? _scan;
+  double _progress = 0;
+  int _count = 0;
+
+  void _start() {
+    var last = (open: <int>[], answered: false);
+    setState(() {
+      _scan = deepScan(widget.ip).listen(
+        (step) {
+          last = (open: step.open, answered: step.answered);
+          setState(() {
+            _progress = step.progress;
+            _count = step.open.length;
+          });
+        },
+        onDone: () async {
+          final seen = await inspect(widget.ip, last.open);
+          // Cancelled meanwhile.
+          if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+          Navigator.of(context).pop<DeepResult>((
+            open: last.open,
+            seen: seen,
+            answered: last.answered,
+          ));
+        },
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    _scan?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SuDialog(
+    title: 'Deep scan ${widget.ip}',
+    actions: [
+      SuButton(
+        label: 'Cancel',
+        kind: SuButtonKind.secondary,
+        onPressed: () => Navigator.of(context).pop(),
+      ),
+      if (_scan == null) SuButton(label: 'Start', onPressed: _start),
+    ],
+    child: _scan == null
+        ? Text(
+            'Checks ${deepTargets.length} ports on this address, on the network '
+            'you are on now. Scan only devices you own or may test.',
+          )
+        : SuProgressBar(value: _progress, label: '$_count open so far'),
+  );
 }
 
 /// Sends nothing until the user agrees.

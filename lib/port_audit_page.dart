@@ -136,7 +136,7 @@ class _PortAuditPageState extends State<PortAuditPage> {
                 ].join(' · '),
                 style: SuType.subtle(c),
               ),
-              if (ports[f.internalPort] case final info?)
+              if (portInfo(f.internalPort) case final info?)
                 if (info.risk != Risk.info)
                   Text(
                     '${info.service}: ${info.advice}',

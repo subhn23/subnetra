@@ -19,6 +19,7 @@ class Device {
     this.services = const [],
     this.flagged = false,
     this.accepted = const [],
+    this.watched = const [],
   });
 
   factory Device.fromJson(Map<String, dynamic> j) => Device(
@@ -38,6 +39,7 @@ class Device {
     services: (j['services'] as List? ?? []).cast<String>(),
     flagged: j['flagged'] as bool? ?? false,
     accepted: (j['accepted'] as List? ?? []).cast<int>(),
+    watched: (j['watched'] as List? ?? []).cast<int>(),
   );
 
   final String ip;
@@ -68,6 +70,9 @@ class Device {
   /// Ports the user expects to be open here, so they no longer count as risk.
   List<int> accepted;
 
+  /// Ports a deep scan found, which normal scans then check on this device too.
+  List<int> watched;
+
   /// Open ports that still count as risk.
   List<int> get riskPorts => [
     for (final port in openPorts)
@@ -90,6 +95,7 @@ class Device {
     'services': services,
     'flagged': flagged,
     'accepted': accepted,
+    'watched': watched,
   };
 }
 
@@ -427,6 +433,32 @@ class Inventory {
       '${d.label ?? d.ip}: ${accepted ? 'accepted' : 'no longer accepts'} '
       'port $port',
     );
+  }
+
+  /// Adds what a deep scan found. It only adds: a port that timed out among so
+  /// many is left for a normal scan to close. Returns the ports not seen before.
+  List<int> addDeep(
+    String key,
+    Device d,
+    List<int> open,
+    Map<int, String> banners,
+    List<String> findings,
+    DateTime at,
+  ) {
+    final added = open.where((p) => !d.openPorts.contains(p)).toList();
+    d
+      ..openPorts = ([...d.openPorts, ...added]..sort())
+      ..watched = ({
+        ...d.watched,
+        ...open.where((p) => !ports.containsKey(p)),
+      }.toList()..sort())
+      ..banners = {...d.banners, ...banners}
+      ..findings = ({...d.findings, ...findings}.toList()..sort());
+    if (added.isNotEmpty) {
+      network(key)
+          .log(at, '${d.label ?? d.ip}: deep scan found ${added.join(', ')}');
+    }
+    return added;
   }
 
   void forget(String subnet, String ip) => network(subnet).devices.remove(ip);

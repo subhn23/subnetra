@@ -83,6 +83,172 @@ const ports = <int, PortInfo>{
   62078: PortInfo('iOS sync', Risk.info, 'Normal on iPhones and iPads.'),
 };
 
+/// Ports only a deep scan looks for.
+const deepPorts = <int, PortInfo>{
+  110: PortInfo(
+    'POP3',
+    Risk.medium,
+    'Mail login that may be unencrypted. Require TLS.',
+  ),
+  111: PortInfo('RPC', Risk.info, 'Used by NFS. Disable it if unused.'),
+  135: PortInfo(
+    'Windows RPC',
+    Risk.info,
+    'Normal on Windows. Keep it behind the firewall.',
+  ),
+  143: PortInfo(
+    'IMAP',
+    Risk.medium,
+    'Mail login that may be unencrypted. Require TLS.',
+  ),
+  389: PortInfo('LDAP', Risk.medium, 'Directory without TLS. Restrict access.'),
+  512: PortInfo(
+    'rexec',
+    Risk.high,
+    'Old unencrypted remote access. Disable it.',
+  ),
+  513: PortInfo(
+    'rlogin',
+    Risk.high,
+    'Old unencrypted remote access. Disable it.',
+  ),
+  514: PortInfo('rsh', Risk.high, 'Old unencrypted remote access. Disable it.'),
+  515: PortInfo('LPD', Risk.info, 'Printing. Disable it if unused.'),
+  548: PortInfo('AFP', Risk.info, 'Apple file sharing. Disable it if unused.'),
+  631: PortInfo(
+    'IPP',
+    Risk.info,
+    'Printing. Keep the printer firmware updated.',
+  ),
+  873: PortInfo('rsync', Risk.medium, 'File sync. Require authentication.'),
+  1433: PortInfo(
+    'MSSQL',
+    Risk.high,
+    'Database exposed to the network. Restrict access.',
+  ),
+  2049: PortInfo(
+    'NFS',
+    Risk.high,
+    'File shares. Limit which hosts can mount them.',
+  ),
+  2323: PortInfo(
+    'Telnet-alt',
+    Risk.high,
+    'Unencrypted remote login. Disable it.',
+  ),
+  2375: PortInfo(
+    'Docker',
+    Risk.high,
+    'Unprotected Docker control. Close it at once.',
+  ),
+  5000: PortInfo(
+    'HTTP-alt',
+    Risk.info,
+    'Often an app or admin page. Check its login.',
+  ),
+  5432: PortInfo(
+    'PostgreSQL',
+    Risk.high,
+    'Database exposed to the network. Restrict access.',
+  ),
+  5901: PortInfo(
+    'VNC',
+    Risk.high,
+    'Remote desktop, often weakly protected. Disable or tunnel.',
+  ),
+  5985: PortInfo(
+    'WinRM',
+    Risk.medium,
+    'Windows remote management. Restrict access.',
+  ),
+  6379: PortInfo(
+    'Redis',
+    Risk.high,
+    'Database often left without a password. Restrict it.',
+  ),
+  7547: PortInfo(
+    'TR-069',
+    Risk.medium,
+    'Provider remote management. Ask your provider.',
+  ),
+  8000: PortInfo(
+    'HTTP-alt',
+    Risk.medium,
+    'Often an admin page. Check its login.',
+  ),
+  8081: PortInfo(
+    'HTTP-alt',
+    Risk.medium,
+    'Often an admin page. Check its login.',
+  ),
+  8888: PortInfo(
+    'HTTP-alt',
+    Risk.medium,
+    'Often an admin page. Check its login.',
+  ),
+  9100: PortInfo(
+    'Raw printing',
+    Risk.info,
+    'Anyone on the network can print. Restrict if needed.',
+  ),
+  9200: PortInfo(
+    'Elasticsearch',
+    Risk.high,
+    'Database exposed to the network. Restrict access.',
+  ),
+  10000: PortInfo(
+    'Webmin',
+    Risk.medium,
+    'Server admin page. Update it and limit access.',
+  ),
+  11211: PortInfo(
+    'Memcached',
+    Risk.high,
+    'Cache without a password. Restrict access.',
+  ),
+  27017: PortInfo(
+    'MongoDB',
+    Risk.high,
+    'Database exposed to the network. Restrict access.',
+  ),
+  32400: PortInfo('Plex', Risk.info, 'Media server. Keep it updated.'),
+};
+
+PortInfo? portInfo(int port) => ports[port] ?? deepPorts[port];
+
+/// Everything a deep scan tries: the first 1024 ports and the named ones.
+final deepTargets = <int>{
+  for (var p = 1; p <= 1024; p++) p,
+  ...ports.keys,
+  ...deepPorts.keys,
+}.toList()..sort();
+
+/// Checks many ports of one host, a few at a time. `answered` is false while
+/// nothing has replied, open or refused.
+Stream<({double progress, List<int> open, bool answered})> deepScan(
+  String ip, {
+  List<int>? targets,
+  int batch = 64,
+  Duration timeout = const Duration(milliseconds: 800),
+}) async* {
+  final list = targets ?? deepTargets;
+  final open = <int>[];
+  var answered = false;
+  for (var i = 0; i < list.length; i += batch) {
+    final part = list.skip(i).take(batch).toList();
+    final states = await Future.wait(part.map((p) => _probe(ip, p, timeout)));
+    for (var j = 0; j < part.length; j++) {
+      if (states[j] == _State.open) open.add(part[j]);
+      if (states[j] != _State.silent) answered = true;
+    }
+    yield (
+      progress: (i + part.length) / list.length,
+      open: [...open],
+      answered: answered,
+    );
+  }
+}
+
 class Host {
   Host(this.ip, this.openPorts, {this.name});
   final String ip;
@@ -98,7 +264,7 @@ class Host {
 }
 
 Risk riskOf(Iterable<int> open) => open.fold(Risk.info, (worst, port) {
-  final r = ports[port]?.risk ?? Risk.info;
+  final r = portInfo(port)?.risk ?? Risk.info;
   return r.index > worst.index ? r : worst;
 });
 

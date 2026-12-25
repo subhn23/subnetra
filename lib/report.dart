@@ -9,7 +9,7 @@ int securityScore(Network net) {
   for (final d in net.devices.values) {
     if (d.lastSeen != net.lastScan) continue;
     for (final port in d.riskPorts) {
-      score -= switch (ports[port]?.risk) {
+      score -= switch (portInfo(port)?.risk) {
         Risk.high => 10,
         Risk.medium => 3,
         _ => 0,
@@ -60,7 +60,7 @@ String textReport(Network net, String title, DateTime now) {
       '${d.trusted ? '' : ' - not trusted'}',
     );
     for (final port in d.openPorts) {
-      final info = ports[port];
+      final info = portInfo(port);
       final technique = portTechniques[port];
       final accepted = d.accepted.contains(port);
       out.writeln(

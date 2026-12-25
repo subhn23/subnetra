@@ -6,8 +6,12 @@ import 'report.dart';
 import 'scanner.dart';
 
 /// Port scan, then a closer look at whatever answered.
-Future<Host?> probeDevice(String ip, Set<String>? announced) async {
-  var host = await scanHost(ip);
+Future<Host?> probeDevice(
+  String ip,
+  Set<String>? announced, [
+  List<int> watched = const [],
+]) async {
+  var host = await scanHost(ip, portList: {...ports.keys, ...watched});
   // A device can ignore every probe and still announce itself.
   if (host == null && announced != null) host = Host(ip, []);
   if (host == null) return null;
@@ -81,7 +85,11 @@ Future<({String title, String text})?> autoScan(
     final announced = await discover();
     hosts = scanNetwork(
       subnetHosts('$subnet.0'),
-      probe: (ip) => probeDevice(ip, announced[ip]),
+      probe: (ip) => probeDevice(
+        ip,
+        announced[ip],
+        inventory.network(key).devices[ip]?.watched ?? const [],
+      ),
     );
   }
 

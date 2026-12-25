@@ -21,7 +21,8 @@ bool matchesQuery(Device d, DeviceType type, String query) {
         d.name,
         d.ip,
         if (type != DeviceType.unknown) type.label,
-        for (final port in d.openPorts) '$port ${ports[port]?.service ?? ''}',
+        for (final port in d.openPorts)
+          '$port ${portInfo(port)?.service ?? ''}',
       ].any((text) => text?.toLowerCase().contains(wanted) ?? false);
 }
 

@@ -152,6 +152,33 @@ void main() {
     expect(again.network(net).devices[ip]!.accepted, isEmpty);
   });
 
+  test('a deep scan finds ports and they stay watched', () async {
+    final server = await ServerSocket.bind('127.0.0.1', 0);
+    addTearDown(server.close);
+    final last = await deepScan('127.0.0.1', targets: [server.port]).last;
+    expect(last.open, [server.port]);
+    expect(last.progress, 1);
+
+    final dir = Directory.systemTemp.createTempSync('subnetra');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/devices.json');
+    final inventory = await Inventory.load(file);
+    const net = '192.168.1';
+    const ip = '$net.5';
+    final now = DateTime(2026);
+    inventory.record(net, Host(ip, [80]), now);
+    inventory.network(net).baselined = true;
+    final device = inventory.network(net).devices[ip]!;
+    expect(inventory.addDeep(net, device, [80, 6379], {}, [], now), [6379]);
+    expect(device.watched, [6379]);
+    expect(device.risk, Risk.high);
+    // Already known, so the next normal scan raises no alert.
+    expect(inventory.record(net, Host(ip, [80, 6379]), now).opened, isEmpty);
+    await inventory.save();
+    final again = await Inventory.load(file);
+    expect(again.network(net).devices[ip]!.watched, [6379]);
+  });
+
   test('reads banners and matches products', () async {
     final server = await ServerSocket.bind('127.0.0.1', 0);
     server.listen((s) {
@@ -354,6 +381,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.bySemanticsLabel('0 High risk'), findsOneWidget);
     expect(find.bySemanticsLabel('1 Info risk'), findsOneWidget);
+
+    await tester.tap(find.text('Scan').first);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('More tools'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('More tools'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Accepted risks'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Accepted risks'));
+    await tester.pumpAndSettle();
+    expect(find.text('192.168.7.9 · 23 Telnet'), findsOneWidget);
+    await tester.runAsync(() async {
+      await tester.tap(find.byIcon(LucideIcons.undo2));
+      await inventory.save();
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('192.168.7.9 · 23 Telnet'), findsNothing);
+    expect(inventory.network('192.168.7').devices.values.single.accepted, []);
   });
 
   testWidgets('a risk count filters the device list', (tester) async {

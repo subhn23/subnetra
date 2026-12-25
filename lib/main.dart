@@ -364,8 +364,15 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         _routeChanges = inventory.watch(key, route.gateway, route.dns);
       }
     });
-    _scan = scanNetwork(targets, probe: (ip) => probeDevice(ip, _announced[ip]))
-        .listen(
+    _scan =
+        scanNetwork(
+          targets,
+          probe: (ip) => probeDevice(
+            ip,
+            _announced[ip],
+            inventory.network(key).devices[ip]?.watched ?? const [],
+          ),
+        ).listen(
           (host) => setState(() {
             done++;
             _progress = done / targets.length;
@@ -465,6 +472,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
               onRename: () => _rename(d),
               onReview: () => _review(d),
               onAccept: (port, accepted) => _accept(key, d, port, accepted),
+              // One scan at a time.
+              onDeepScan: _busy || _finding ? null : () => _deepScan(key, ip),
             );
           },
         ),
@@ -489,6 +498,48 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       if (_opened[d.ip]?.isEmpty ?? false) _opened.remove(d.ip);
     });
     _save();
+  }
+
+  Future<void> _deepScan(String key, String ip) async {
+    // Without Wi-Fi the probes could leave over mobile data.
+    if (await widget.findIp() == null) {
+      if (mounted) {
+        showSuToast(
+          context,
+          'Connect to Wi-Fi or Ethernet first.',
+          status: SuStatus.error,
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    final result = await showSuDialog<DeepResult>(
+      context,
+      builder: (_) => DeepScanDialog(ip),
+    );
+    // Looked up again, as the list may have been reloaded meanwhile.
+    final d = _inventory!.network(key).devices[ip];
+    if (result == null || d == null || !mounted) return;
+    if (!result.answered) {
+      showSuToast(context, 'No answer from $ip.', status: SuStatus.warning);
+      return;
+    }
+    var added = <int>[];
+    setState(() {
+      added = _inventory!.addDeep(
+        key,
+        d,
+        result.open,
+        result.seen.banners,
+        result.seen.findings,
+        DateTime.now(),
+      );
+    });
+    showSuToast(
+      context,
+      '${result.open.length} open, ${added.length} not seen before.',
+    );
+    await _save();
   }
 
   void _review(Device d) {
@@ -663,13 +714,18 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                 final shown = _subnet == null ? null : _viewKey;
                 Navigator.of(context).push<void>(
                   PageRouteBuilder(
-                    pageBuilder: (_, _, _) => ToolsPage(
-                      network: shown == null
-                          ? null
-                          : _inventory?.network(shown),
-                      title: shown == null
-                          ? ''
-                          : '${splitKey(shown).$1} $_subnet.0/24'.trim(),
+                    pageBuilder: (_, _, _) => ValueListenableBuilder(
+                      valueListenable: _changes,
+                      builder: (_, _, _) => ToolsPage(
+                        network: shown == null
+                            ? null
+                            : _inventory?.network(shown),
+                        title: shown == null
+                            ? ''
+                            : '${splitKey(shown).$1} $_subnet.0/24'.trim(),
+                        onStopAccepting: (d, port) =>
+                            _accept(shown!, d, port, false),
+                      ),
                     ),
                   ),
                 );

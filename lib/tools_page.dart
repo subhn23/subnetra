@@ -2,10 +2,12 @@ import 'package:flutter/widgets.dart';
 import 'package:sutra_ui/sutra_ui.dart';
 
 import 'attack.dart';
+import 'device_page.dart';
 import 'dns_check.dart';
 import 'inventory.dart';
 import 'port_audit_page.dart';
 import 'report.dart';
+import 'scanner.dart';
 import 'tool_channel.dart';
 import 'traffic_page.dart';
 
@@ -55,11 +57,17 @@ class SubPage extends StatelessWidget {
 }
 
 class ToolsPage extends StatelessWidget {
-  const ToolsPage({super.key, required this.network, required this.title});
+  const ToolsPage({
+    super.key,
+    required this.network,
+    required this.title,
+    required this.onStopAccepting,
+  });
 
   /// The network on screen, if any.
   final Network? network;
   final String title;
+  final void Function(Device, int port) onStopAccepting;
 
   @override
   Widget build(BuildContext context) {
@@ -92,6 +100,16 @@ class ToolsPage extends StatelessWidget {
             onTap: () => _open(context, HistoryPage(net, title)),
           ),
           SuListTile(
+            title: 'Accepted risks',
+            subtitle:
+                '${net.devices.values.fold(0, (n, d) => n + d.accepted.length)} '
+                'accepted on this network',
+            onTap: () => _open(
+              context,
+              AcceptedPage(net, title, onStop: onStopAccepting),
+            ),
+          ),
+          SuListTile(
             title: 'Share report',
             subtitle: 'Readable summary with fixes',
             onTap: () => share(
@@ -113,6 +131,57 @@ class ToolsPage extends StatelessWidget {
             ),
           ),
         ],
+      ],
+    );
+  }
+}
+
+/// Every accepted port of a network, to look over now and then.
+class AcceptedPage extends StatefulWidget {
+  const AcceptedPage(
+    this.network,
+    this.title, {
+    super.key,
+    required this.onStop,
+  });
+
+  final Network network;
+  final String title;
+  final void Function(Device, int port) onStop;
+
+  @override
+  State<AcceptedPage> createState() => _AcceptedPageState();
+}
+
+class _AcceptedPageState extends State<AcceptedPage> {
+  @override
+  Widget build(BuildContext context) {
+    final accepted = [
+      for (final d in widget.network.sorted)
+        for (final port in d.accepted) (d, port),
+    ];
+    return SubPage(
+      title: 'Accepted risks',
+      subtitle: widget.title,
+      children: [
+        if (accepted.isEmpty)
+          const Text(
+            'Nothing accepted. To accept a risk, open a device and choose '
+            'Accept risk under a port.',
+          ),
+        for (final (d, port) in accepted)
+          SuListTile(
+            title: '${d.label ?? d.ip} · ${portName(port)}',
+            subtitle: [
+              if (!d.openPorts.contains(port)) 'Not open now.',
+              portInfo(port)?.advice ?? '',
+            ].join(' '),
+            trailing: SuIconButton(
+              icon: LucideIcons.undo2,
+              semanticLabel: 'Stop accepting',
+              onPressed: () => setState(() => widget.onStop(d, port)),
+            ),
+          ),
       ],
     );
   }
