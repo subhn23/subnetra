@@ -18,6 +18,8 @@ Flutter and [Sutra UI](https://github.com/subhn23/sutra_ui).
   for ports newly opened on known ones
 - Your own label for each device
 - Guesses each device's type, such as router, printer or camera
+- Search devices by name, address, type or port, and sort by address, risk or
+  newest
 
 - Reads service banners, and checks certificates and outdated TLS versions
 - Finds announced services with mDNS and UPnP

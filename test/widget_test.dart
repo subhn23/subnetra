@@ -320,6 +320,11 @@ void main() {
     await tester.tap(find.text('Show all 2 devices'));
     await tester.pumpAndSettle();
     expect(find.text('192.168.7.8'), findsOneWidget);
+
+    await tester.enterText(find.byType(EditableText), 'telnet');
+    await tester.pumpAndSettle();
+    expect(find.text('1 of 2 devices'), findsOneWidget);
+    expect(find.text('192.168.7.8'), findsNothing);
   });
 
   testWidgets('a known Wi-Fi fills in its name', (tester) async {

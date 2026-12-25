@@ -9,6 +9,7 @@ import 'alerts.dart';
 import 'attack.dart';
 import 'auto_scan.dart';
 import 'button_row.dart';
+import 'device_list.dart';
 import 'device_page.dart';
 import 'device_type.dart';
 import 'evil_twin.dart';
@@ -104,6 +105,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   /// Set by tapping a risk count; the device list then shows only that level.
   Risk? _only;
+  final _searchField = TextEditingController();
+  var _sort = DeviceSort.address;
 
   @override
   void setState(VoidCallback fn) {
@@ -227,6 +230,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     _routeChanges = [];
     _status = '';
     _only = null;
+    _searchField.clear();
   }
 
   void _useName(String name) {
@@ -527,6 +531,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _changes.dispose();
     _nameField.dispose();
+    _searchField.dispose();
     _scan?.cancel();
     _find?.cancel();
     _subnetField.dispose();
@@ -547,12 +552,15 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     };
     // A level with nothing left in it no longer filters.
     final only = (counts[_only] ?? 0) > 0 ? _only : null;
-    final shown = only == null
-        ? devices
-        : [
-            for (final d in devices)
-              if (riskOf(d.openPorts) == only) d,
-          ];
+    DeviceType typeFor(Device d) =>
+        typeOf(d, isSelf: d.ip == _ip, isGateway: d.ip == net?.gateway);
+    final query = _searchField.text;
+    final shown = sortDevices([
+      for (final d in devices)
+        if ((only == null || riskOf(d.openPorts) == only) &&
+            matchesQuery(d, typeFor(d), query))
+          d,
+    ], _sort);
     final page = switch (_tab) {
       _Tab.scan => <Widget>[
         SuTextField(
@@ -722,25 +730,44 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
             title: _busy ? 'Scanning...' : 'No saved devices',
             message: 'Scan only networks you own or may test.',
           ),
-        if (only != null)
+        if (devices.isNotEmpty) ...[
+          SuTextField(
+            controller: _searchField,
+            label: 'Search',
+            hint: 'Name, IP, type or port',
+            onChanged: (_) => setState(() {}),
+          ),
+          const SizedBox(height: SuSpace.s3),
+          SuSegmented<DeviceSort>(
+            options: {for (final sort in DeviceSort.values) sort: sort.label},
+            value: _sort,
+            onChanged: (sort) => setState(() => _sort = sort),
+          ),
+          const SizedBox(height: SuSpace.s2),
+        ],
+        if (only != null || query.isNotEmpty) ...[
+          Text(
+            '${shown.length} of ${devices.length} devices',
+            style: SuType.subtle(c),
+          ),
           SuButton(
             label: 'Show all ${devices.length} devices',
             kind: SuButtonKind.ghost,
             icon: LucideIcons.x,
-            onPressed: () => setState(() => _only = null),
+            onPressed: () => setState(() {
+              _only = null;
+              _searchField.clear();
+            }),
           ),
+        ],
         for (final d in shown)
           _DeviceTile(
             key: ValueKey('$_subnet ${d.ip}'),
             device: d,
-            type: typeOf(
-              d,
-              isSelf: d.ip == _ip,
-              isGateway: d.ip == net!.gateway,
-            ),
+            type: typeFor(d),
             isSelf: d.ip == _ip,
             isNew: d.flagged || _alerts.contains(d.ip),
-            seen: d.lastSeen == net.lastScan,
+            seen: d.lastSeen == net!.lastScan,
             onTap: () => _show(d.ip),
           ),
       ],
