@@ -10,6 +10,7 @@ import 'attack.dart';
 import 'auto_scan.dart';
 import 'button_row.dart';
 import 'device_page.dart';
+import 'device_type.dart';
 import 'evil_twin.dart';
 import 'discovery.dart';
 import 'inventory.dart';
@@ -446,6 +447,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
             if (d == null) return const SizedBox.shrink();
             return DevicePage(
               device: d,
+              type: typeOf(d, isSelf: ip == _ip, isGateway: ip == net.gateway),
               isSelf: ip == _ip,
               seen: d.lastSeen == net.lastScan,
               onTrust: (v) => _trust(d, v),
@@ -731,9 +733,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           _DeviceTile(
             key: ValueKey('$_subnet ${d.ip}'),
             device: d,
+            type: typeOf(
+              d,
+              isSelf: d.ip == _ip,
+              isGateway: d.ip == net!.gateway,
+            ),
             isSelf: d.ip == _ip,
             isNew: d.flagged || _alerts.contains(d.ip),
-            seen: d.lastSeen == net!.lastScan,
+            seen: d.lastSeen == net.lastScan,
             onTap: () => _show(d.ip),
           ),
       ],
@@ -1006,6 +1013,7 @@ class _DeviceTile extends StatelessWidget {
   const _DeviceTile({
     super.key,
     required this.device,
+    required this.type,
     required this.isSelf,
     required this.isNew,
     required this.seen,
@@ -1013,6 +1021,7 @@ class _DeviceTile extends StatelessWidget {
   });
 
   final Device device;
+  final DeviceType type;
   final bool isSelf;
   final bool isNew;
   final bool seen;
@@ -1025,10 +1034,11 @@ class _DeviceTile extends StatelessWidget {
     final risk = riskOf(d.openPorts);
     final count = d.openPorts.length;
     return SuListTile(
-      leading: Icon(LucideIcons.monitorSmartphone, color: _riskColors(c)[risk]),
+      leading: Icon(type.icon, color: _riskColors(c)[risk]),
       title: d.label ?? d.ip,
       subtitle: [
         if (d.label != null) d.ip,
+        if (type != DeviceType.unknown) type.label,
         if (d.newPorts.isNotEmpty) 'NEW PORT',
         if (isSelf)
           'this phone'

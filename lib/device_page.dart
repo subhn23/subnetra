@@ -4,6 +4,7 @@ import 'package:sutra_ui/sutra_ui.dart';
 import 'attack.dart';
 import 'button_row.dart';
 import 'cve.dart';
+import 'device_type.dart';
 import 'inventory.dart';
 import 'scanner.dart';
 
@@ -16,6 +17,7 @@ class DevicePage extends StatelessWidget {
   const DevicePage({
     super.key,
     required this.device,
+    required this.type,
     required this.isSelf,
     required this.seen,
     required this.onTrust,
@@ -25,6 +27,7 @@ class DevicePage extends StatelessWidget {
   });
 
   final Device device;
+  final DeviceType type;
   final bool isSelf;
   final bool seen;
   final ValueChanged<bool> onTrust;
@@ -73,6 +76,8 @@ class DevicePage extends StatelessWidget {
                 children: [
                   if (d.label != null) Text(d.ip, style: SuType.code(c)),
                   if (d.name != null) Text(d.name!, style: SuType.code(c)),
+                  if (type != DeviceType.unknown)
+                    Text('Looks like: ${type.label}', style: SuType.body(c)),
                   Text(
                     'First seen ${_when(d.firstSeen)}\nLast seen ${_when(d.lastSeen)}',
                     style: SuType.subtle(c),
