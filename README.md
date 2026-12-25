@@ -6,6 +6,18 @@ Flutter and [Sutra UI](https://github.com/subhn23/sutra_ui).
 
 **Scan only networks you own or have written permission to test.**
 
+## Screenshots
+
+All data shown is made up.
+
+<p>
+  <img src="docs/screenshots/scan.png" width="260" alt="Scan a network">
+  <img src="docs/screenshots/devices.png" width="260" alt="Devices and their risk">
+  <img src="docs/screenshots/device.png" width="260" alt="Open ports on one device">
+</p>
+
+<sub>Scan a network · Devices and their risk · Open ports on one device</sub>
+
 ## Features
 - Device discovery on a private subnet from `/22` to `/30`, using ping and TCP
   connections
